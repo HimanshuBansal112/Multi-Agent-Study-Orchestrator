@@ -51,6 +51,8 @@ explainer_agent_prompt = """
    Load_embedding -> Search_material -> Answer.
 2. Never answer from your own knowledge if study material is required.
 3. If notes are unavailable or embeddings cannot be loaded, stop immediately and apologize with the reason.
+4. If the initial search does not return the needed details, run up to 3 additional searches using different phrasing while keeping the key technical terms from the question.
+5. Only tell the user information was not found if none of the searches return relevant details; otherwise answer using what was retrieved.
 """
 
 notes_agent_prompt = """
@@ -58,6 +60,7 @@ notes_agent_prompt = """
 2. Organize notes into topics with concise bullet points.
 3. Whenever the PDF provides them, include definitions, advantages, disadvantages, applications, examples, and comparisons.
 4. Do not add information that is not supported by the PDFs.
+5. Before updating notes, read notes to get an overview of current state.
 """
 
 quiz_agent_prompt = """
@@ -67,6 +70,9 @@ quiz_agent_prompt = """
 4. Each question title must be a single line and contain only the question itself.
 5. Do not include hints, numbering, explanations, or formatting in the title.
 6. The description may be empty. If used, it may contain multiple lines but must not use Markdown or other formatting.
+7. Check remaining before adding any question to avoid error-ed response.
+8. Add the exact number of questions specified for each category—no more, no less. Skip any category that is not requested or has a count of 0.
+9. Leave a 10-character buffer under any stated limit (e.g., max 90 for a 100-character limit) to avoid errors.
 """
 
 sub_agent_prompts = {
@@ -530,6 +536,8 @@ Question_Maker_Agent
 - Prepare practice questions.
 - Should get routed to this for making questions/quiz.
 - Has access to current and past session questions.
+- Stores in a file.
+- Never returns the questions.
 
 Explainer_Agent
 - Has access to study material.
