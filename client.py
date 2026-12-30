@@ -578,7 +578,7 @@ Rules:
 
     evaluation = await asyncio.to_thread(
         structured_manager.chat.completions.create,
-        model="deepseek/deepseek-v4.1-flash-1017",
+        model="deepseek/deepseek-v4.1-flash-1214",
         response_model=RoutingDirective,
         messages=formatted_messages,
         max_tokens=16384 * 4,
