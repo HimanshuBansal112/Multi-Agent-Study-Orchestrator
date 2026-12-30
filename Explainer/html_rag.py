@@ -8,16 +8,123 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from openai import OpenAI
 from markdownify import markdownify
+import tiktoken
+from llama_index.core import (
+    Document,
+    Settings,
+    SimpleDirectoryReader,
+    StorageContext,
+    VectorStoreIndex,
+    load_index_from_storage,
+)
+from llama_index.embeddings.openai import OpenAIEmbedding
+from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
+from llama_index.vector_stores.qdrant import QdrantVectorStore
+from llama_index.core.schema import TextNode
+from qdrant_client import QdrantClient
+
 
 path = str((Path(__file__).parent / "..").resolve())
 path = os.path.join(path, "DataBase")
 load_dotenv(os.path.join(path, ".env"))
 
-api_key = os.getenv("OPENROUTER_API_KEY")
-client = OpenAI(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=api_key,
-)
+embedding_name = "Notes_Embedding"
+client = QdrantClient(path=os.path.join(path, "qdrant_storage"))
+
+def configure_embeddings():
+    Settings.llm = None
+    Settings.embed_model = OpenAIEmbedding(
+        model_name="openai/text-embedding-3-small",
+        api_key=os.environ["OPENROUTER_API_KEY"],
+        api_base="https://openrouter.ai/api/v1",
+    )
+
+def get_vector_store():
+    return QdrantVectorStore(client=client, collection_name=embedding_name)
+
+configure_embeddings()
+
+def chunk_markdown(doc: Document, min_tokens = 100, max_tokens = 512, chunk_overlap = 100) -> list[TextNode]:
+    enc = tiktoken.get_encoding("cl100k_base")
+    encode = lambda s: enc.encode(s, disallowed_special=())
+    token_len = lambda s: len(encode(s))
+
+    md_parser = MarkdownNodeParser()
+    splitter = SentenceSplitter(chunk_size=max_tokens, chunk_overlap=chunk_overlap, tokenizer=encode)
+
+    raw_nodes = md_parser.get_nodes_from_documents([doc])
+    if not raw_nodes:
+        return []
+
+    sized_nodes: list[TextNode] = []
+    for node in raw_nodes:
+        text = node.text.strip()
+        if not text:
+            continue
+        if token_len(text) > max_tokens:
+            for part in splitter.split_text(text):
+                part = part.strip()
+                if part:
+                    sized_nodes.append(TextNode(text=part, metadata=dict(node.metadata)))
+        else:
+            sized_nodes.append(TextNode(text=text, metadata=dict(node.metadata)))
+
+    merged: list[TextNode] = []
+    buffer_text = ""
+    buffer_meta: dict = {}
+    buffer_headers: list[str] = []
+
+    def flush() -> None:
+        nonlocal buffer_text, buffer_meta, buffer_headers
+        if buffer_text:
+            meta = dict(buffer_meta)
+            if buffer_headers:
+                meta["header_path"] = " | ".join(buffer_headers)
+            merged.append(TextNode(text=buffer_text, metadata=meta))
+        buffer_text = ""
+        buffer_meta = {}
+        buffer_headers = []
+
+    for node in sized_nodes:
+        header = node.metadata.get("header_path", "")
+        if not buffer_text:
+            buffer_text = node.text
+            buffer_meta = dict(node.metadata)
+            buffer_headers = [header] if header else []
+            continue
+
+        combined = f"{buffer_text}\n\n{node.text}"
+        needs_merge = token_len(buffer_text) < min_tokens or token_len(node.text) < min_tokens
+        if needs_merge and token_len(combined) <= max_tokens:
+            buffer_text = combined
+            if header and header not in buffer_headers:
+                buffer_headers.append(header)
+        else:
+            flush()
+            buffer_text = node.text
+            buffer_meta = dict(node.metadata)
+            buffer_headers = [header] if header else []
+
+    flush()
+    return merged
+
+def create_embeddings(text, source = "notes", overwrite = True, min_tokens = 100, max_tokens = 512, chunk_overlap = 100):
+    if overwrite and client.collection_exists(embedding_name):
+        client.delete_collection(embedding_name)
+
+    doc = Document(text=text, metadata={"source": source})
+    nodes = chunk_markdown(doc, min_tokens=min_tokens, max_tokens=max_tokens, chunk_overlap=chunk_overlap)
+    if not nodes:
+        raise ValueError(f"No chunks created for source='{source}'")
+
+    for i, node in enumerate(nodes):
+        node.metadata["chunk_idx"] = i
+    storage_context = StorageContext.from_defaults(vector_store=get_vector_store())
+    return VectorStoreIndex(nodes, storage_context=storage_context)
+
+
+def get_embeddings():
+    return VectorStoreIndex.from_vector_store(vector_store=get_vector_store())
 
 
 class ScientificHTMLExtractor:
@@ -73,88 +180,16 @@ class ScientificHTMLExtractor:
         return markdown.strip()
 
 
-def chunk_by_headings(markdown):
-    chunks = []
-    current_heading = None
-    current_text = []
-    for line in markdown.splitlines():
-        if re.match(r"^#{1,6}\s", line):
-            if current_text:
-                chunks.append(
-                    {"section": current_heading, "text": "\n".join(current_text)}
-                )
-            current_heading = line
-            current_text = [line]
-        else:
-            current_text.append(line)
-    if current_text:
-        chunks.append({"section": current_heading, "text": "\n".join(current_text)})
-    return chunks
+def compare(index, query, k = 5):
+    retriever = index.as_retriever(similarity_top_k=k)
+    matches = retriever.retrieve(query)
 
-
-def cosine_similarity(a, b):
-    a = np.array(a)
-    b = np.array(b)
-
-    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
-
-
-def embedding(notes_path):
-    with open(notes_path, encoding="utf-8") as f:
-        html = f.read()
-
-    extractor = ScientificHTMLExtractor()
-    markdown_text = extractor.extract(html)
-    chunks = chunk_by_headings(markdown_text)
-
-    for chunk in chunks:
-        max_attempts = 3
-        attempt = 1
-        success = False
-
-        while attempt <= max_attempts and not success:
-            try:
-                response = client.embeddings.create(model="openai/text-embedding-3-small", input=chunk["text"])
-                chunk["embedding"] = response.data[0].embedding
-                success = True
-
-            except Exception as e:
-                print(f"Attempt {attempt} failed for chunk: {e}")
-
-                if attempt == 1:
-                    print("Retrying (Attempt 2)...")
-                    attempt += 1
-                elif attempt == 2:
-                    print("Waiting 1.5 minutes before Attempt 3...")
-                    time.sleep(90)
-                    attempt += 1
-                else:
-                    print("Attempt 3 failed. Skipping chunk or raising exception.")
-                    raise e
-    return chunks
-
-
-def compare(chunks, query, k):
-    response = client.embeddings.create(
-        model="openai/text-embedding-3-small",
-        input=query,
+    context = "\n\n".join(
+        f"Section: {m.metadata.get('header_path', '').strip('/') or 'General'}\n{m.get_content()}"
+        for m in matches
     )
-    query_embedding = response.data[0].embedding
 
-    scores = []
-
-    for chunk in chunks:
-        score = cosine_similarity(query_embedding, chunk["embedding"])
-
-        scores.append((score, chunk))
-
-    scores.sort(reverse=True, key=lambda x: x[0])
-
-    top_chunks = [chunk for _, chunk in scores[:k]]
-
-    context = "\n\n".join(f"Section: {c['section']}\n{c['text']}" for c in top_chunks)
-
-    prompt = f"""Context:
+    return f"""Context:
 {context}
 
 Question:

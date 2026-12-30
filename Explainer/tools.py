@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import Image
-from html_rag import compare, embedding
+from html_rag import compare, create_embeddings, get_embeddings, ScientificHTMLExtractor
 from mcp.server.mcpserver import MCPServer, Context
 
 path = str((Path(__file__).parent / "..").resolve())
@@ -101,13 +101,14 @@ def Load_embedding():
         return "Cannot do anything until notes are made. Inform user and quit"
     elif integrity == "Mismatch":
         print("Generating Embedding")
-        chunks = embedding(notes_path)
-        with open(embedding_path, "wb") as f:
-            pickle.dump(chunks, f)
+        with open(notes_path, encoding="utf-8") as f:
+            html = f.read()
+        extractor = ScientificHTMLExtractor()
+        markdown_text = extractor.extract(html)
+        chunks = create_embeddings(markdown_text)
         time_embedding_set()
     elif integrity == "Correct":
-        with open(embedding_path, "rb") as f:
-            chunks = pickle.load(f)
+        chunks = get_embeddings()
     else:
         raise Exception("Undocumented value found")
     return "Success. Now, you can use Search_material to find answer when needed."
