@@ -33,7 +33,11 @@ from copy import deepcopy
 from typing import Any
 
 max_history = 5
-
+is_test = False
+if os.path.isfile("DataBase/test.lock"):
+    is_test = True
+    with open("DataBase/test.lock", "a") as f:
+        f.write("\n#Applied the rule - By Server")
 
 def list_checkpoints(thread_id: str):
     config = {"configurable": {"thread_id": thread_id}}
@@ -51,6 +55,8 @@ explainer_agent_prompt = """
    Load_embedding -> Search_material -> Answer.
 2. Never answer from your own knowledge if study material is required.
 3. If notes are unavailable or embeddings cannot be loaded, stop immediately and apologize with the reason.
+4. If the initial search does not return the needed details, run up to 3 additional searches using different phrasing while keeping the key technical terms from the question.
+5. Only tell the user information was not found if none of the searches return relevant details; otherwise answer using what was retrieved.
 """
 
 notes_agent_prompt = """
@@ -58,6 +64,7 @@ notes_agent_prompt = """
 2. Organize notes into topics with concise bullet points.
 3. Whenever the PDF provides them, include definitions, advantages, disadvantages, applications, examples, and comparisons.
 4. Do not add information that is not supported by the PDFs.
+5. Before updating notes, read notes to get an overview of current state.
 """
 
 quiz_agent_prompt = """
@@ -67,6 +74,9 @@ quiz_agent_prompt = """
 4. Each question title must be a single line and contain only the question itself.
 5. Do not include hints, numbering, explanations, or formatting in the title.
 6. The description may be empty. If used, it may contain multiple lines but must not use Markdown or other formatting.
+7. Check remaining before adding any question to avoid error-ed response.
+8. Add the exact number of questions specified for each category—no more, no less. Skip any category that is not requested or has a count of 0.
+9. Leave a 10-character buffer under any stated limit (e.g., max 90 for a 100-character limit) to avoid errors.
 """
 
 sub_agent_prompts = {
@@ -164,15 +174,27 @@ class SubAgent:
         tools = await self.client.list_tools()
         api_key = os.getenv("GOOGLE_API_KEY")
 
-        self.llm = ChatGoogleGenerativeAI(
-            model="gemini-3.5-flash-lite",
-            temperature=0,
-            max_tokens=16384 * 8,
-            timeout=None,
-            max_retries=2,
-            google_api_key=api_key,
-            streaming=True,
-        )
+        if is_test:
+            self.llm = ChatGoogleGenerativeAI(
+                model="gemini-3.5-flash-lite",
+                temperature=0,
+                top_k=1,
+                max_tokens=16384 * 8,
+                timeout=None,
+                max_retries=2,
+                google_api_key=api_key,
+                streaming=True,
+            )
+        else:
+            self.llm = ChatGoogleGenerativeAI(
+                model="gemini-3.5-flash-lite",
+                temperature=0,
+                max_tokens=16384 * 8,
+                timeout=None,
+                max_retries=2,
+                google_api_key=api_key,
+                streaming=True,
+            )
 
         self.agent = create_agent(
             self.llm, tools, system_prompt=sub_agent_prompts[self.name]
@@ -530,6 +552,8 @@ Question_Maker_Agent
 - Prepare practice questions.
 - Should get routed to this for making questions/quiz.
 - Has access to current and past session questions.
+- Stores in a file.
+- Never returns the questions.
 
 Explainer_Agent
 - Has access to study material.
@@ -576,14 +600,33 @@ Rules:
         elif isinstance(msg, SystemMessage):
             formatted_messages.append({"role": "system", "content": msg.content})
 
-    evaluation = await asyncio.to_thread(
-        structured_manager.chat.completions.create,
-        model="deepseek/deepseek-v4.1-flash-1017",
-        response_model=RoutingDirective,
-        messages=formatted_messages,
-        max_tokens=16384 * 4,
-        temperature=0,
-    )
+    evaluation = None
+    if is_test:
+        evaluation = await asyncio.to_thread(
+            structured_manager.chat.completions.create,
+            model="deepseek/deepseek-v4.1-flash-1214",
+            response_model=RoutingDirective,
+            messages=formatted_messages,
+            max_tokens=16384 * 4,
+            temperature=0,
+            seed=42,
+            extra_body={
+                "top_k": 1,
+                "provider": {
+                    "order": ["DeepInfra"],
+                    "allow_fallbacks": False,
+                },
+            },
+        )
+    else:
+        evaluation = await asyncio.to_thread(
+            structured_manager.chat.completions.create,
+            model="deepseek/deepseek-v4.1-flash-1214",
+            response_model=RoutingDirective,
+            messages=formatted_messages,
+            max_tokens=16384 * 4,
+            temperature=0,
+        )
 
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -627,25 +670,63 @@ processes = []
 
 
 def launch_server(server):
-    p = subprocess.Popen(
-        server["cmd"],
-        cwd=server["cwd"],
-        creationflags=(
-            subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        ),
-    )
+    kwargs = {
+        "cwd": server["cwd"],
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "env": {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8:replace"},
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+
+    p = subprocess.Popen(server["cmd"], **kwargs)
     processes.append(p)
 
 
-def stop(timeout):
-    for p in processes:
-        p.terminate()
-
-    for p in processes:
+def _kill_tree(p):
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(p.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
         try:
-            p.wait(timeout=timeout)
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def stop(timeout):
+    alive = [p for p in processes if p.poll() is None]
+
+    for p in alive:
+        try:
+            if os.name == "nt":
+                p.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                os.killpg(p.pid, signal.SIGTERM)
+        except OSError as e:
+            if p.poll() is None:
+                print(f"Could not signal PID {p.pid}: {e}")
+
+    deadline = time.monotonic() + timeout
+    for p in alive:
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            p.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
-            p.kill()
+            _kill_tree(p)
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    processes[:] = [p for p in processes if p.poll() is None]
 
 
 def start():
@@ -765,7 +846,7 @@ async def lifespan(app: FastAPI):
     yield
 
     print("Stopping MCP Servers")
-    stop(5)
+    stop(8)
     print("MCP Servers Stopped")
 
 
@@ -785,6 +866,9 @@ class QueryRequest(BaseModel):
     query: str
     thread_id: str = None
 
+@app.get("/health", status_code=200)
+def health_check():
+    return {"status": "healthy"}
 
 @app.post("/chat")
 async def chat_endpoint(request: QueryRequest):
@@ -886,7 +970,7 @@ async def chat_endpoint(request: QueryRequest):
 
 
 @app.get("/checkpoints")
-async def get_checkpoints(thread_id: str):
+async def get_checkpoints(thread_id: str, trim: bool = True):
     history = list_checkpoints(thread_id)
     checkpoints = []
 
@@ -896,7 +980,10 @@ async def get_checkpoints(thread_id: str):
 
         last_msg = messages[-1] if has_messages else None
         last_speaker = getattr(last_msg, "name", None) if last_msg else None
-        preview = get_message_text(last_msg.content)[:200] if last_msg else ""
+        if trim:
+            preview = get_message_text(last_msg.content)[:200] if last_msg else ""
+        else:
+            preview = get_message_text(last_msg.content) if last_msg else ""
 
         checkpoints.append(
             {

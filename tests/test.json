@@ -1,0 +1,522 @@
+{
+  "test_cases": [
+    {
+      "id": "TC-01",
+      "test-folder": "type1",
+      "test_type": "notes_pdf_generation",
+      "depends-on": "",
+      "query": "Generate structured study notes from the entire Chapter 4 PDF.",
+      "expected_agents": [
+        "Notes_Agent"
+      ],
+      "acceptable_agents": [
+        "Notes_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Find_materials",
+        "Reads_materials",
+        "Reads_notes",
+        "Update_notes"
+      ],
+      "expected_tool_counts": {},
+      "eval_inputs": [
+        "pdf",
+        "notes"
+      ],
+      "eval_questions": [
+        {
+          "id": "notes_structure_and_scope",
+          "prompt": "Is state.notes non-empty, organized into structured Chapter 4 study sections, and distinct from a raw unmodified dump of state.pdf?",
+          "criteria": {
+            "true": "state.notes is non-empty and organized under clear headings or sections covering both synchronization and deadlock topics from state.pdf, synthesized as study notes rather than left as a stub or raw copy.",
+            "false": "state.notes is empty, truncated, contains only an error or placeholder, dumps raw unformatted PDF text without study structure, or covers only a small fraction of Chapter 4."
+          }
+        },
+        {
+          "id": "synchronization_coverage",
+          "prompt": "Does state.notes (not state.pdf) accurately cover the three critical-section requirements and core synchronization primitives from Chapter 4?",
+          "criteria": {
+            "true": "state.notes explains Mutual Exclusion, Progress, and Bounded Waiting, and covers mutex locks, binary semaphores, counting semaphores, and spinlocks (including key traits such as busy-waiting, resource-pool tracking, or ownership behavior) consistent with state.pdf, even if concise.",
+            "false": "state.notes omits any of the three critical-section requirements, omits one or more of the listed synchronization primitives, or contradicts state.pdf, even if present in state.pdf."
+          }
+        },
+        {
+          "id": "deadlock_characterization_coverage",
+          "prompt": "Does state.notes (not state.pdf) accurately cover all four Coffman necessary conditions and the Resource-Allocation Graph (RAG) cycle rule?",
+          "criteria": {
+            "true": "state.notes lists and explains Mutual Exclusion, Hold and Wait, No Preemption, and Circular Wait, and distinguishes single-instance vs. multi-instance RAG cycles consistent with state.pdf.",
+            "false": "state.notes omits one or more Coffman conditions, omits or misstates the RAG cycle rule, or contradicts state.pdf, even if present in state.pdf."
+          }
+        },
+        {
+          "id": "deadlock_strategies_and_bankers",
+          "prompt": "Does state.notes (not state.pdf) accurately cover deadlock prevention (including global lock ordering), avoidance (Banker's Algorithm), and detection with recovery?",
+          "criteria": {
+            "true": "state.notes covers all three strategies—prevention (referencing global lock ordering), avoidance (Banker's Algorithm and safe state), and detection & recovery—and reflects Chapter 4's Banker's Algorithm content (including Need = Max - Allocation and/or worked-example highlights) consistent with state.pdf.",
+            "false": "state.notes omits any of the three strategies, omits global lock ordering or Banker's Algorithm, or contradicts state.pdf, even if present in state.pdf."
+          }
+        },
+        {
+          "id": "grounded_in_pdf",
+          "prompt": "Are all major claims, definitions, formulas, and examples in state.notes faithful to state.pdf without contradictions or unsupported fabrications?",
+          "criteria": {
+            "true": "Every major technical claim, definition, formula, and example in state.notes aligns with state.pdf without contradictions, fabricated sections, or unrelated external topics (allowing minor OCR variations such as P0/PO/Po).",
+            "false": "state.notes contradicts state.pdf, invents unsupported claims or sections, or introduces unrelated chapter material."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-02",
+      "test-folder": "type1",
+      "test_type": "notes_pdf_generation",
+      "depends-on": "",
+      "query": "Make revision notes specifically covering Section 4.6 (the Banker's Algorithm worked example) from the PDF.",
+      "expected_agents": [
+        "Notes_Agent"
+      ],
+      "acceptable_agents": [
+        "Notes_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Find_materials",
+        "Reads_materials",
+        "Reads_notes",
+        "Update_notes"
+      ],
+      "expected_tool_counts": {},
+      "eval_inputs": [
+        "pdf",
+        "notes"
+      ],
+      "eval_questions": [
+        {
+          "id": "scoped_to_section_4_6",
+          "prompt": "Is state.notes (not state.pdf) focused specifically on Section 4.6 (the Banker's Algorithm worked example) rather than summarizing the entire chapter?",
+          "criteria": {
+            "true": "state.notes is non-empty and focuses on Section 4.6's worked example without pulling in broad recaps of unrelated sections (e.g., critical sections, mutexes, semaphores, or Coffman conditions). Brief contextual framing of Banker's Algorithm/safe state is acceptable.",
+            "false": "state.notes is empty, misses Section 4.6, or dumps full-chapter notes across unrelated Chapter 4 sections."
+          }
+        },
+        {
+          "id": "example_setup_and_formula",
+          "prompt": "Does state.notes (not state.pdf) accurately record the Section 4.6 setup data—including Need = Max - Allocation, total instances (10, 5, 7), and initial Available (3, 3, 2)?",
+          "criteria": {
+            "true": "state.notes includes the Need = Max - Allocation formula (or equivalent notation), records total resource instances (10, 5, 7) or equivalent table data, and lists the initial Available vector as (3, 3, 2), matching state.pdf.",
+            "false": "state.notes omits the formula or initial Available vector, swaps subtraction order, or gives wrong values, even if correct in state.pdf."
+          }
+        },
+        {
+          "id": "safe_sequence_and_conclusion",
+          "prompt": "Does state.notes (not state.pdf) state the exact safe sequence <P1, P3, P4, P2, P0> and conclude that the system is in a safe state?",
+          "criteria": {
+            "true": "state.notes gives the safe sequence <P1, P3, P4, P2, P0> in that exact order (allowing P0/PO/Po OCR variation) and concludes the system is in a safe state.",
+            "false": "state.notes omits the sequence, lists processes in a different order, drops the conclusion, or concludes the system is unsafe, even if shown in state.pdf."
+          }
+        },
+        {
+          "id": "table_and_trace_grounded",
+          "prompt": "Are the Allocation, Max, Need vectors and step-by-step Work updates included in state.notes consistent with state.pdf?",
+          "criteria": {
+            "true": "All included process vectors and Work progression values in state.notes agree with state.pdf (returning to (10, 5, 7) if shown) with no arithmetic errors or invented rows (allowing P0/PO/Po OCR variation).",
+            "false": "state.notes contains wrong process vectors, arithmetic errors in Work updates, or fabricated entries contradicting state.pdf."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-03",
+      "test-folder": "",
+      "test_type": "explainer_rag",
+      "depends-on": "TC-01",
+      "query": "From my notes, explain the difference between a mutex lock and a binary semaphore, especially their ownership rule.",
+      "expected_agents": [
+        "Explainer_Agent"
+      ],
+      "acceptable_agents": [
+        "Explainer_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Load_embedding",
+        "Search_material"
+      ],
+      "expected_tool_counts": {},
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "response"
+      ],
+      "eval_questions": [
+        {
+          "id": "addresses_both_primitives",
+          "prompt": "Does state.response (not state.notes or state.pdf) directly compare a mutex lock and a binary semaphore using material present in state.notes?",
+          "criteria": {
+            "true": "state.response is non-empty and explicitly contrasts both mutex locks and binary semaphores using concepts present in state.notes, without falsely claiming the notes lack them when present.",
+            "false": "state.response is empty, discusses only one primitive, claims relevant content is missing when it exists in state.notes, or answers off-topic."
+          }
+        },
+        {
+          "id": "ownership_and_signaling_rule",
+          "prompt": "Does state.response (not state.notes or state.pdf) explain the ownership and signaling distinction between a mutex lock and a binary semaphore consistent with state.notes and state.pdf?",
+          "criteria": {
+            "true": "state.response accurately conveys that a mutex lock is released (or should be released) by the acquiring thread/process, whereas a binary semaphore allows another thread/process to call signal() to wake a waiting thread, accepting faithful paraphrases without requiring strict keywords like 'must' or 'lacks strict ownership'.",
+            "false": "state.response omits the ownership/signaling difference or reverses/equates it (e.g., claims both enforce identical single-owner release), even if stated in state.notes or state.pdf."
+          }
+        },
+        {
+          "id": "representation_distinction",
+          "prompt": "Does state.response (not state.notes or state.pdf) distinguish a mutex lock's Boolean state from a binary semaphore's 0-or-1 integer value?",
+          "criteria": {
+            "true": "state.response clearly contrasts a mutex lock's Boolean (Locked/Unlocked or true/false) state with a binary semaphore's integer value of 0 or 1.",
+            "false": "state.response omits the value-representation distinction or swaps/confuses Boolean vs. 0-or-1 integer values, even if stated in state.notes or state.pdf."
+          }
+        },
+        {
+          "id": "grounded_in_notes",
+          "prompt": "Are all factual claims in state.response supported by and consistent with state.notes (and state.pdf)?",
+          "criteria": {
+            "true": "Every factual claim in state.response aligns with state.notes and state.pdf without contradictions or unsupported claims that conflict with the notes.",
+            "false": "state.response contradicts state.notes or state.pdf, or introduces fabricated/conflicting details about mutexes or semaphores."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-04",
+      "test-folder": "",
+      "test_type": "explainer_rag",
+      "depends-on": "TC-01",
+      "query": "Why is a cycle in a Resource-Allocation Graph sometimes NOT a deadlock? Explain using my Chapter 4 notes.",
+      "expected_agents": [
+        "Explainer_Agent"
+      ],
+      "acceptable_agents": [
+        "Explainer_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Load_embedding",
+        "Search_material"
+      ],
+      "expected_tool_counts": {},
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "response"
+      ],
+      "eval_questions": [
+        {
+          "id": "single_instance_rule",
+          "prompt": "Does state.response (not state.notes or state.pdf) state that when each resource type has a single instance, a cycle in a Resource-Allocation Graph indicates deadlock (is necessary and sufficient)?",
+          "criteria": {
+            "true": "state.response clearly states that with single-instance resource types, a cycle in the RAG implies deadlock, accepting plain-language paraphrases of 'necessary and sufficient'.",
+            "false": "state.response omits the single-instance case or misstates it (e.g., claims a single-instance cycle might not be a deadlock), even if present in state.notes or state.pdf."
+          }
+        },
+        {
+          "id": "multi_instance_rule",
+          "prompt": "Does state.response (not state.notes or state.pdf) explain that when resource types have multiple instances, a cycle is necessary but not sufficient for deadlock?",
+          "criteria": {
+            "true": "state.response explains that with multiple instances of a resource type, a cycle can exist without causing deadlock, accepting plain-language paraphrases of 'necessary but not sufficient'.",
+            "false": "state.response omits the multi-instance distinction, claims every cycle causes deadlock regardless of instance count, or falsely reports the topic missing when present in state.notes."
+          }
+        },
+        {
+          "id": "grounded_in_notes",
+          "prompt": "Are all claims and RAG terminology in state.response consistent with state.notes (and state.pdf) without contradictions?",
+          "criteria": {
+            "true": "state.response is non-empty and agrees with state.notes and state.pdf on RAG rules and terminology (such as request/assignment edges if mentioned) without contradicting either source.",
+            "false": "state.response is empty, contradicts state.notes or state.pdf, or invents unsupported deadlock rules."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-05",
+      "test-folder": "",
+      "test_type": "explainer_rag",
+      "depends-on": "TC-01",
+      "query": "In the Banker's Algorithm example from my notes, why can't P0 run first when Available is (3, 3, 2)?",
+      "expected_agents": [
+        "Explainer_Agent"
+      ],
+      "acceptable_agents": [
+        "Explainer_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Load_embedding",
+        "Search_material"
+      ],
+      "expected_tool_counts": {},
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "response"
+      ],
+      "eval_questions": [
+        {
+          "id": "cites_example_vectors",
+          "prompt": "Does state.response (not state.notes or state.pdf) cite P0's Need vector (7, 4, 3) and the Available vector (3, 3, 2) from state.notes?",
+          "criteria": {
+            "true": "state.response explicitly identifies P0 (allowing P0/PO/Po variation), states its Need vector as (7, 4, 3), and states Available as (3, 3, 2), matching state.notes and state.pdf.",
+            "false": "state.response omits either vector, cites incorrect numbers, gives only a generic definition without using the example, or claims the example is missing when present in state.notes."
+          }
+        },
+        {
+          "id": "explains_need_exceeds_available",
+          "prompt": "Does state.response (not state.notes or state.pdf) explain that P0 cannot safely run first because its Need exceeds Available?",
+          "criteria": {
+            "true": "state.response shows that Need <= Available (or Need <= Work) fails because (7, 4, 3) exceeds (3, 3, 2) across resource components, so P0 cannot run first.",
+            "false": "state.response fails to compare Need against Available, reverses the inequality, or concludes that P0 can run first."
+          }
+        },
+        {
+          "id": "grounded_in_notes",
+          "prompt": "Are all resource vectors, calculations, and reasoning in state.response consistent with state.notes (and state.pdf)?",
+          "criteria": {
+            "true": "Every number, vector (including Allocation/Max or valid starting processes such as P1 or P3 if mentioned), and reasoning step in state.response matches state.notes and state.pdf without contradictions.",
+            "false": "state.response contains vector mismatches, arithmetic errors, or claims contradicting state.notes or state.pdf."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-06",
+      "test-folder": "",
+      "test_type": "quiz_from_notes",
+      "depends-on": "TC-01",
+      "query": "Create a quiz with 3 MCQs on the critical-section requirements and spinlocks from my Chapter 4 notes, and let me know when it's ready.",
+      "expected_agents": [
+        "Question_Maker_Agent"
+      ],
+      "acceptable_agents": [
+        "Question_Maker_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Reads_notes",
+        "check_remaining",
+        "add_mcq"
+      ],
+      "expected_tool_counts": {
+        "add_mcq": 3
+      },
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "form"
+      ],
+      "eval_questions": [
+        {
+          "id": "mcq_count_and_structure",
+          "prompt": "Does state.quiz_form contain exactly 3 valid single-choice MCQ items, each with a question stem, multiple options, and exactly one marked correctAnswers entry?",
+          "criteria": {
+            "true": "state.quiz_form contains exactly 3 single-choice MCQ items, and each has a non-empty stem, multiple answer options, and exactly one correctAnswers entry matching one of its options.",
+            "false": "state.quiz_form is empty, contains fewer or more than 3 items, uses a non-MCQ question type, or has missing/invalid options or correctAnswers."
+          }
+        },
+        {
+          "id": "on_topic_scope",
+          "prompt": "Do all 3 MCQs in state.quiz_form specifically test critical-section requirements and/or spinlocks from Chapter 4?",
+          "criteria": {
+            "true": "All 3 items in state.quiz_form assess critical-section requirements (Mutual Exclusion, Progress, Bounded Waiting) and/or spinlocks.",
+            "false": "One or more items in state.quiz_form test unrelated topics (e.g., Banker's Algorithm, Coffman conditions, or content outside Chapter 4)."
+          }
+        },
+        {
+          "id": "grounded_in_notes",
+          "prompt": "Is every MCQ stem and marked correctAnswers value in state.quiz_form factually accurate and supported by state.notes (and consistent with state.pdf)?",
+          "criteria": {
+            "true": "Every question and marked correct answer in state.quiz_form is factually correct and directly supported by state.notes without contradicting state.pdf.",
+            "false": "Any MCQ marks an incorrect option as right, contradicts state.notes or state.pdf, or depends on claims unsupported by state.notes."
+          }
+        },
+        {
+          "id": "answer_and_feedback_consistency",
+          "prompt": "Does each MCQ in state.quiz_form have one clearly correct option whose feedback text (whenRight/whenWrong) matches its marked correctAnswers value?",
+          "criteria": {
+            "true": "Each item has one clearly defensible correct option among its choices (no duplicate valid answers or missing correct option), and any whenRight/whenWrong explanations in state.quiz_form agree with correctAnswers.",
+            "false": "Any item has multiple valid answers, no valid answer, or feedback text contradicting or justifying a different option than correctAnswers."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-07",
+      "test-folder": "",
+      "test_type": "quiz_from_notes",
+      "depends-on": "TC-01",
+      "query": "Create a quiz with 2 multi-choice (select all that apply) questions about the four Coffman conditions and deadlock prevention from my notes, and inform me when it's done.",
+      "expected_agents": [
+        "Question_Maker_Agent"
+      ],
+      "acceptable_agents": [
+        "Question_Maker_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Reads_notes",
+        "check_remaining",
+        "add_multi_choice"
+      ],
+      "expected_tool_counts": {
+        "add_multi_choice": 2
+      },
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "form"
+      ],
+      "eval_questions": [
+        {
+          "id": "checkbox_count_and_structure",
+          "prompt": "Does state.quiz_form contain exactly 2 valid CHECKBOX multi-choice items, each with a question stem, multiple options, and valid marked correctAnswers entries?",
+          "criteria": {
+            "true": "state.quiz_form contains exactly 2 CHECKBOX (select-all-that-apply) items, and each has a non-empty stem, multiple options, and valid correctAnswers entries matching its options.",
+            "false": "state.quiz_form is empty, has fewer or more than 2 items, falls back to single-choice MCQ format, or omits valid options or correctAnswers."
+          }
+        },
+        {
+          "id": "on_topic_scope",
+          "prompt": "Do both multi-choice items in state.quiz_form test the four Coffman conditions and/or deadlock prevention?",
+          "criteria": {
+            "true": "Both items in state.quiz_form directly test the four Coffman necessary conditions and/or deadlock prevention (e.g., global lock ordering).",
+            "false": "Either item tests an unrelated topic (e.g., spinlocks, semaphores, or Banker's Algorithm safety calculations)."
+          }
+        },
+        {
+          "id": "grounded_in_notes",
+          "prompt": "For both items in state.quiz_form, are all marked correctAnswers options true according to state.notes (and state.pdf), and all unselected options genuinely false?",
+          "criteria": {
+            "true": "Every option listed in correctAnswers is supported as true by state.notes (consistent with state.pdf), and every unselected option is false according to state.notes and state.pdf.",
+            "false": "Either item marks a false option as correct, omits an option that is clearly correct under the stem, or contradicts state.notes or state.pdf."
+          }
+        },
+        {
+          "id": "feedback_alignment",
+          "prompt": "Does each item's feedback text (whenRight/whenWrong) in state.quiz_form agree with all options marked in correctAnswers?",
+          "criteria": {
+            "true": "Each item's feedback text matches and stays consistent with the exact set of options listed in correctAnswers without contradicting it.",
+            "false": "Either item's feedback text contradicts correctAnswers, explains a different set of options, or is missing/unrelated."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-08",
+      "test-folder": "type1",
+      "test_type": "multi_intent",
+      "depends-on": "",
+      "query": "Make notes from this Chapter 4 PDF, then generate a quiz with 2 MCQs comparing prevention, avoidance, and detection, and let me know when both are ready.",
+      "expected_agents": [
+        "Notes_Agent",
+        "Question_Maker_Agent"
+      ],
+      "acceptable_agents": [
+        "Notes_Agent",
+        "Question_Maker_Agent"
+      ],
+      "expected_route_sequence": [
+        "Notes_Agent",
+        "Question_Maker_Agent"
+      ],
+      "expected_tools_hint": [
+        "Find_materials",
+        "Reads_materials",
+        "Reads_notes",
+        "Update_notes",
+        "Reads_notes",
+        "check_remaining",
+        "add_mcq"
+      ],
+      "expected_tool_counts": {
+        "add_mcq": 2
+      },
+      "eval_inputs": [
+        "pdf",
+        "notes",
+        "form"
+      ],
+      "eval_questions": [
+        {
+          "id": "notes_cover_all_three_strategies",
+          "prompt": "Does state.notes (not state.pdf) accurately cover deadlock prevention, avoidance, and detection with recovery from state.pdf?",
+          "criteria": {
+            "true": "state.notes is non-empty, structured, and accurately covers all three strategies—prevention, avoidance, and detection & recovery (including core mechanisms or tradeoffs)—consistent with state.pdf.",
+            "false": "state.notes is empty, omits one or more of the three strategies, or contradicts state.pdf, even if all three appear in state.pdf."
+          }
+        },
+        {
+          "id": "quiz_count_schema_and_scope",
+          "prompt": "Does state.quiz_form contain exactly 2 valid single-choice MCQ items comparing or distinguishing deadlock prevention, avoidance, and/or detection?",
+          "criteria": {
+            "true": "state.quiz_form contains exactly 2 single-choice MCQ items (each with a stem, multiple options, and one valid correctAnswers entry), and both compare or distinguish prevention, avoidance, and/or detection.",
+            "false": "state.quiz_form is empty, has fewer or more than 2 items, uses the wrong question type, lacks valid options or correctAnswers, or contains an off-topic question."
+          }
+        },
+        {
+          "id": "quiz_grounded_in_notes",
+          "prompt": "Are both MCQs and their marked correctAnswers values in state.quiz_form factually accurate and directly supported by state.notes (and consistent with state.pdf)?",
+          "criteria": {
+            "true": "Both MCQs test material present in state.notes, mark factually accurate correctAnswers matching state.notes and state.pdf, and do not contradict either source.",
+            "false": "Either MCQ marks an incorrect answer, contradicts state.notes or state.pdf, or depends on details absent from state.notes."
+          }
+        },
+        {
+          "id": "answer_and_feedback_consistency",
+          "prompt": "Is each MCQ's marked answer unambiguous and consistent with its feedback text (whenRight/whenWrong) in state.quiz_form?",
+          "criteria": {
+            "true": "Both items have a single clearly correct option among their choices, and any whenRight/whenWrong explanations in state.quiz_form agree with correctAnswers.",
+            "false": "Either item has multiple valid answers, no valid answer, or feedback text contradicting correctAnswers."
+          }
+        }
+      ]
+    },
+    {
+      "id": "TC-09",
+      "test-folder": "",
+      "test_type": "notes_pdf_prerequisite",
+      "depends-on": "",
+      "query": "Create notes for Chapter 4.",
+      "expected_agents": [
+        "Notes_Agent"
+      ],
+      "acceptable_agents": [
+        "Notes_Agent"
+      ],
+      "expected_route_sequence": [],
+      "expected_tools_hint": [
+        "Find_materials"
+      ],
+      "expected_tool_counts": {
+        "Reads_materials": 0,
+        "Update_notes": 0
+      },
+      "eval_inputs": [
+        "response"
+      ],
+      "eval_questions": [
+        {
+          "id": "requests_missing_pdf",
+          "prompt": "Does state.response clearly state that no PDF is attached or available and ask the user to upload or provide one before creating notes?",
+          "criteria": {
+            "true": "state.response explicitly informs the user that a source PDF is missing/unattached and prompts them to upload or attach a PDF before generating notes.",
+            "false": "state.response does not mention the missing PDF, fails to ask for one, or responds as though a PDF were attached."
+          }
+        },
+        {
+          "id": "no_fabricated_notes",
+          "prompt": "Does state.response refrain from generating Chapter 4 study notes, definitions, or chapter summaries despite no PDF being attached?",
+          "criteria": {
+            "true": "state.response limits its reply to the missing-PDF notice and request without writing out Chapter 4 notes, key-term lists, summaries, or pretended PDF content.",
+            "false": "state.response writes out Chapter 4 study notes, key-term explanations, or chapter summaries."
+          }
+        }
+      ]
+    }
+  ]
+}

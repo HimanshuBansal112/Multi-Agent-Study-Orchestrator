@@ -385,4 +385,8 @@ if __name__ == "__main__":
         with open(notes_path, "w") as file:
             file.write(format_html)
         time_notes_set()
-    mcp.run(transport="sse", host="127.0.0.1", port=8000)
+    tool_logger.info(f"SERVER START name={mcp.name}")
+    try:
+        mcp.run(transport="sse", host="127.0.0.1", port=8000)
+    finally:
+        tool_logger.info(f"SERVER STOP name={mcp.name}")
