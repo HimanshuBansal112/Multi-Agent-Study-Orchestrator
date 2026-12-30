@@ -318,4 +318,8 @@ def retreive_question(index:int):
         return "Index out of range"
 
 if __name__ == "__main__":
-    mcp.run(transport="sse", host="127.0.0.1", port=8001)
+    tool_logger.info(f"SERVER START name={mcp.name}")
+    try:
+        mcp.run(transport="sse", host="127.0.0.1", port=8001)
+    finally:
+        tool_logger.info(f"SERVER STOP name={mcp.name}")

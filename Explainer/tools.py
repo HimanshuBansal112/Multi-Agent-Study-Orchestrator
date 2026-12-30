@@ -123,4 +123,8 @@ def Search_material(question: str):
 
 
 if __name__ == "__main__":
-    mcp.run(transport="sse", host="127.0.0.1", port=8002)
+    tool_logger.info(f"SERVER START name={mcp.name}")
+    try:
+        mcp.run(transport="sse", host="127.0.0.1", port=8002)
+    finally:
+        tool_logger.info(f"SERVER STOP name={mcp.name}")
