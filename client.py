@@ -889,7 +889,7 @@ async def chat_endpoint(request: QueryRequest):
 
 
 @app.get("/checkpoints")
-async def get_checkpoints(thread_id: str):
+async def get_checkpoints(thread_id: str, trim: bool = True):
     history = list_checkpoints(thread_id)
     checkpoints = []
 
@@ -899,7 +899,10 @@ async def get_checkpoints(thread_id: str):
 
         last_msg = messages[-1] if has_messages else None
         last_speaker = getattr(last_msg, "name", None) if last_msg else None
-        preview = get_message_text(last_msg.content)[:200] if last_msg else ""
+        if trim:
+            preview = get_message_text(last_msg.content)[:200] if last_msg else ""
+        else:
+            preview = get_message_text(last_msg.content) if last_msg else ""
 
         checkpoints.append(
             {
