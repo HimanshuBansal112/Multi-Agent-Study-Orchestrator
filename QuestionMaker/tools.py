@@ -68,18 +68,18 @@ def create_if_not_exist():
                 }
             ],
         }
-        with open(quiz_path, "w") as f:
+        with open(quiz_path, "w", encoding="utf-8") as f:
             json.dump(default_json, f, indent=2)
 
 
 def save(data):
-    with open(quiz_path, "w") as f:
+    with open(quiz_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
 
 def load():
     create_if_not_exist()
-    with open(quiz_path, "r") as f:
+    with open(quiz_path, "r", encoding="utf-8") as f:
         data = json.load(f)
     return data
 
