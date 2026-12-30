@@ -31,6 +31,7 @@ load_dotenv(os.path.join(path, ".env"))
 embedding_name = "Notes_Embedding"
 client = QdrantClient(path=os.path.join(path, "qdrant_storage"))
 
+
 def configure_embeddings():
     Settings.llm = None
     Settings.embed_model = OpenAIEmbedding(
@@ -39,18 +40,25 @@ def configure_embeddings():
         api_base="https://openrouter.ai/api/v1",
     )
 
+
 def get_vector_store():
     return QdrantVectorStore(client=client, collection_name=embedding_name)
 
+
 configure_embeddings()
 
-def chunk_markdown(doc: Document, min_tokens = 100, max_tokens = 512, chunk_overlap = 100) -> list[TextNode]:
+
+def chunk_markdown(
+    doc: Document, min_tokens=100, max_tokens=512, chunk_overlap=100
+) -> list[TextNode]:
     enc = tiktoken.get_encoding("cl100k_base")
     encode = lambda s: enc.encode(s, disallowed_special=())
     token_len = lambda s: len(encode(s))
 
     md_parser = MarkdownNodeParser()
-    splitter = SentenceSplitter(chunk_size=max_tokens, chunk_overlap=chunk_overlap, tokenizer=encode)
+    splitter = SentenceSplitter(
+        chunk_size=max_tokens, chunk_overlap=chunk_overlap, tokenizer=encode
+    )
 
     raw_nodes = md_parser.get_nodes_from_documents([doc])
     if not raw_nodes:
@@ -65,7 +73,9 @@ def chunk_markdown(doc: Document, min_tokens = 100, max_tokens = 512, chunk_over
             for part in splitter.split_text(text):
                 part = part.strip()
                 if part:
-                    sized_nodes.append(TextNode(text=part, metadata=dict(node.metadata)))
+                    sized_nodes.append(
+                        TextNode(text=part, metadata=dict(node.metadata))
+                    )
         else:
             sized_nodes.append(TextNode(text=text, metadata=dict(node.metadata)))
 
@@ -94,7 +104,9 @@ def chunk_markdown(doc: Document, min_tokens = 100, max_tokens = 512, chunk_over
             continue
 
         combined = f"{buffer_text}\n\n{node.text}"
-        needs_merge = token_len(buffer_text) < min_tokens or token_len(node.text) < min_tokens
+        needs_merge = (
+            token_len(buffer_text) < min_tokens or token_len(node.text) < min_tokens
+        )
         if needs_merge and token_len(combined) <= max_tokens:
             buffer_text = combined
             if header and header not in buffer_headers:
@@ -108,12 +120,22 @@ def chunk_markdown(doc: Document, min_tokens = 100, max_tokens = 512, chunk_over
     flush()
     return merged
 
-def create_embeddings(text, source = "notes", overwrite = True, min_tokens = 100, max_tokens = 512, chunk_overlap = 100):
+
+def create_embeddings(
+    text,
+    source="notes",
+    overwrite=True,
+    min_tokens=100,
+    max_tokens=512,
+    chunk_overlap=100,
+):
     if overwrite and client.collection_exists(embedding_name):
         client.delete_collection(embedding_name)
 
     doc = Document(text=text, metadata={"source": source})
-    nodes = chunk_markdown(doc, min_tokens=min_tokens, max_tokens=max_tokens, chunk_overlap=chunk_overlap)
+    nodes = chunk_markdown(
+        doc, min_tokens=min_tokens, max_tokens=max_tokens, chunk_overlap=chunk_overlap
+    )
     if not nodes:
         raise ValueError(f"No chunks created for source='{source}'")
 
@@ -180,7 +202,7 @@ class ScientificHTMLExtractor:
         return markdown.strip()
 
 
-def compare(index, query, k = 5):
+def compare(index, query, k=5):
     retriever = index.as_retriever(similarity_top_k=k)
     matches = retriever.retrieve(query)
 

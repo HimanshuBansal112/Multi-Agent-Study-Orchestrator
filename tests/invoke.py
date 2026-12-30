@@ -11,9 +11,12 @@ import pymupdf
 import json
 from md import ScientificHTMLExtractor
 
+
 class TestFailed(Exception):
     """Used when Test Case fails"""
+
     pass
+
 
 loaded = load_dotenv(dotenv_path="../DataBase/.env")
 if not loaded:
@@ -53,6 +56,7 @@ os.makedirs(database_path, exist_ok=True)
 
 assert os.path.isdir(test_case_data_path), f"{test_case_data_path} not found"
 
+
 def launch_server(server):
     log_path = os.path.join(server["cwd"], "client_test.log")
     with open(log_path, "wb") as log_file:
@@ -61,7 +65,11 @@ def launch_server(server):
             "stdin": subprocess.DEVNULL,
             "stdout": log_file,
             "stderr": subprocess.STDOUT,
-            "env": {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8:replace"},
+            "env": {
+                **os.environ,
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8:replace",
+            },
         }
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -71,6 +79,7 @@ def launch_server(server):
         p = subprocess.Popen(server["cmd"], **kwargs)
     processes.append(p)
     return log_path
+
 
 def _kill_tree(p):
     if os.name == "nt":
@@ -86,6 +95,7 @@ def _kill_tree(p):
         except ProcessLookupError:
             pass
 
+
 def stop(timeout):
     alive = [p for p in processes if p.poll() is None]
     for p in alive:
@@ -94,7 +104,7 @@ def stop(timeout):
                 p.send_signal(signal.CTRL_BREAK_EVENT)
             else:
                 os.killpg(p.pid, signal.SIGTERM)
-        except (ProcessLookupError, OSError):
+        except ProcessLookupError, OSError:
             pass
 
     deadline = time.monotonic() + timeout
@@ -111,6 +121,7 @@ def stop(timeout):
 
     processes[:] = [p for p in processes if p.poll() is None]
 
+
 def start():
     SERVER = {
         "name": "Notes Maker",
@@ -119,7 +130,8 @@ def start():
     }
     launch_server(SERVER)
 
-def wait_for_server(interval:int):
+
+def wait_for_server(interval: int):
     while True:
         try:
             response = requests.get("http://127.0.0.1:8080/health", timeout=2)
@@ -128,9 +140,10 @@ def wait_for_server(interval:int):
                 break
         except requests.exceptions.RequestException:
             pass
-            
+
         print(f"Waiting for server at http://127.0.0.1:8080/health...")
         time.sleep(interval)
+
 
 def pdf_to_text(file_path: str) -> str:
     with pymupdf.open(file_path) as doc:
@@ -139,15 +152,18 @@ def pdf_to_text(file_path: str) -> str:
             for i, page in enumerate(doc)
         )
 
-def prepare_for_decision(checkpoint:list[dict], eval_questions:list[dict], eval_inputs:list[str], query:str):
+
+def prepare_for_decision(
+    checkpoint: list[dict],
+    eval_questions: list[dict],
+    eval_inputs: list[str],
+    query: str,
+):
     questions = {}
     for q in eval_questions:
         if isinstance(q, dict) and "id" in q and "prompt" in q:
             q_id = q["id"]
-            questions[q_id] = {
-                "type": "noul",
-                "instructions": q["prompt"]
-            }
+            questions[q_id] = {"type": "noul", "instructions": q["prompt"]}
             if isinstance(q.get("criteria"), dict):
                 questions[q_id]["criteria"] = q["criteria"]
         else:
@@ -157,25 +173,26 @@ def prepare_for_decision(checkpoint:list[dict], eval_questions:list[dict], eval_
         "questions": questions,
         "state": {"query": query},
     }
-    
+
     if "pdf" in eval_inputs:
         pdf = pdf_to_text("../DataBase/lecture notes/input.pdf")
         payload["state"]["pdf"] = pdf
-    
+
     if "notes" in eval_inputs:
         with open("../DataBase/notes.html", "r", encoding="utf-8") as file:
             payload["state"]["notes"] = file.read()
             extractor = ScientificHTMLExtractor()
             payload["state"]["notes"] = extractor.extract(payload["state"]["notes"])
-    
+
     if "form" in eval_inputs:
         with open("../DataBase/form.json", "r", encoding="utf-8") as f:
             payload["state"]["quiz_form"] = json.load(f)
-    
+
     if "response" in eval_inputs:
         payload["state"]["response"] = checkpoint[-1]["preview"]
-    
+
     return payload
+
 
 def decision_ai(payload: dict):
     payload["model"] = decision_model
@@ -192,15 +209,25 @@ def decision_ai(payload: dict):
         timeout=60,
     )
     if not response.ok:
-        raise RuntimeError(f"Decisions API HTTP {response.status_code}: {response.text}")
+        raise RuntimeError(
+            f"Decisions API HTTP {response.status_code}: {response.text}"
+        )
     data = response.json()
     answers = data.get("answers", [])
     if not answers:
         raise TestFailed("Decisions API returned no answers")
     return answers
 
-def eval_questions_criteria(checkpoint: list[dict], eval_questions: list[dict], eval_inputs: list[str], query: str):
-    eval_questions = prepare_for_decision(checkpoint, eval_questions, eval_inputs, query)
+
+def eval_questions_criteria(
+    checkpoint: list[dict],
+    eval_questions: list[dict],
+    eval_inputs: list[str],
+    query: str,
+):
+    eval_questions = prepare_for_decision(
+        checkpoint, eval_questions, eval_inputs, query
+    )
     answers = decision_ai(eval_questions)
 
     failures = []
@@ -209,64 +236,76 @@ def eval_questions_criteria(checkpoint: list[dict], eval_questions: list[dict], 
     if expected_keys != actual_keys:
         missing = sorted(expected_keys - actual_keys)
         extra = sorted(actual_keys - expected_keys)
-        raise RuntimeError(f"Decisions API key mismatch | missing={missing} extra={extra}")
+        raise RuntimeError(
+            f"Decisions API key mismatch | missing={missing} extra={extra}"
+        )
 
     for q_id, answer in answers.items():
         prob = answer["noul"]
         if prob <= decision_fail_prob:
             failures.append(f"{q_id} has failed ({prob:.1%} is probability of 'pass')")
         elif prob < decision_pass_prob:
-            failures.append(f"{q_id} is ambiguous ({prob:.1%} is probability of 'pass')")
+            failures.append(
+                f"{q_id} is ambiguous ({prob:.1%} is probability of 'pass')"
+            )
     if failures:
         raise TestFailed("\n\n".join(failures))
 
-def invoke_ai(message:str):
-    payload = {
-      "query": message,
-      "thread_id": "constant-and-restart-resets-it"
-    }
-    thread_payload = {
-      "thread_id": "constant-and-restart-resets-it",
-      "trim": False
-    }
+
+def invoke_ai(message: str):
+    payload = {"query": message, "thread_id": "constant-and-restart-resets-it"}
+    thread_payload = {"thread_id": "constant-and-restart-resets-it", "trim": False}
     parts = []
-    with requests.post("http://127.0.0.1:8080/chat", json=payload, stream=True, timeout=(5, 180)) as response:
+    with requests.post(
+        "http://127.0.0.1:8080/chat", json=payload, stream=True, timeout=(5, 180)
+    ) as response:
         response.raise_for_status()
         for chunk in response.iter_content(chunk_size=None, decode_unicode=True):
             if chunk:
                 parts.append(chunk)
-    
-    thread_response = requests.get("http://127.0.0.1:8080/checkpoints", params=thread_payload)
+
+    thread_response = requests.get(
+        "http://127.0.0.1:8080/checkpoints", params=thread_payload
+    )
     thread_response.raise_for_status()
 
     return {"Response": "".join(parts), "Raw Checkpoint": thread_response.json()}
 
-def sub_agents_verify(checkpoint_data:list[dict], allowed_sub_agents:set[str], expected_sub_agents:set[str]):
+
+def sub_agents_verify(
+    checkpoint_data: list[dict],
+    allowed_sub_agents: set[str],
+    expected_sub_agents: set[str],
+):
     restricted_sub_agent = total_sub_agents - allowed_sub_agents
     for cursor in checkpoint_data:
         if cursor["current_worker"] in restricted_sub_agent:
-            raise TestFailed(f"Invalid Sub Agent {cursor["current_worker"]} Found")
+            raise TestFailed(f"Invalid Sub Agent {cursor['current_worker']} Found")
         if cursor["current_worker"] in expected_sub_agents:
             expected_sub_agents.remove(cursor["current_worker"])
     if expected_sub_agents:
         raise TestFailed(f"{expected_sub_agents} sub agent(s) were not used")
 
-def sub_agents_route_verify(checkpoint_data:list[dict], route:list[str]):
+
+def sub_agents_route_verify(checkpoint_data: list[dict], route: list[str]):
     agents_ordered = []
     l = len(route)
-    
+
     for cursor in checkpoint_data:
         worker = cursor["current_worker"]
-        if worker in total_sub_agents and (not agents_ordered or agents_ordered[-1] != worker):
+        if worker in total_sub_agents and (
+            not agents_ordered or agents_ordered[-1] != worker
+        ):
             agents_ordered.append(worker)
-    
-    for i in range(0, len(agents_ordered)-l+1):
-        if agents_ordered[i:i+l]==route:
+
+    for i in range(0, len(agents_ordered) - l + 1):
+        if agents_ordered[i : i + l] == route:
             return
 
     raise TestFailed("Sub Agents not found in same order")
 
-def tool_verify(response:str, expected_tools:list[str]):
+
+def tool_verify(response: str, expected_tools: list[str]):
     if not expected_tools:
         if re.search(r"\[[^\[\]]+? is running tool: [^\[\]]+?\.\.\.\]", response):
             raise TestFailed("Expected no tools, but tool(s) were used")
@@ -279,61 +318,91 @@ def tool_verify(response:str, expected_tools:list[str]):
             match_str += r".*?"
         match_str += "("
         match_str += rf"(\[{valid_agents[0]} is running tool: {tool}\.\.\.\])"
-        for i in range(1,len(valid_agents)):
+        for i in range(1, len(valid_agents)):
             match_str += rf"|(\[{valid_agents[i]} is running tool: {tool}\.\.\.\])"
         match_str += ")"
-    if not(bool(re.search(match_str, response, re.DOTALL))):
-       raise TestFailed("Tool(s) were not used and/or tool(s) are not in correct order")
+    if not (bool(re.search(match_str, response, re.DOTALL))):
+        raise TestFailed(
+            "Tool(s) were not used and/or tool(s) are not in correct order"
+        )
 
-def tool_count_verify(response:str, expected_tool_counts:dict):
+
+def tool_count_verify(response: str, expected_tool_counts: dict):
     failures = []
     for tool, counts in expected_tool_counts.items():
         valid_agents = tool_to_sub_agents[tool]
         match_str = rf"(\[{valid_agents[0]} is running tool: {tool}\.\.\.\])"
-        for i in range(1,len(valid_agents)):
+        for i in range(1, len(valid_agents)):
             match_str += rf"|(\[{valid_agents[i]} is running tool: {tool}\.\.\.\])"
         found_count = len(re.findall(match_str, response))
-        if found_count!=counts:
-            failures.append(f"{tool} should have run {counts} times but ran {found_count} times")
+        if found_count != counts:
+            failures.append(
+                f"{tool} should have run {counts} times but ran {found_count} times"
+            )
     if failures:
         raise TestFailed("\n\n".join(failures))
+
 
 def execute_and_verify(test_case):
     start()
     wait_for_server(5)
     output = invoke_ai(test_case["query"])
-    sub_agents_verify(output["Raw Checkpoint"], set(test_case["acceptable_agents"]), set(test_case["expected_agents"]))
+    sub_agents_verify(
+        output["Raw Checkpoint"],
+        set(test_case["acceptable_agents"]),
+        set(test_case["expected_agents"]),
+    )
     if test_case["expected_route_sequence"]:
-        sub_agents_route_verify(output["Raw Checkpoint"], test_case["expected_route_sequence"])
+        sub_agents_route_verify(
+            output["Raw Checkpoint"], test_case["expected_route_sequence"]
+        )
     tool_verify(output["Response"], test_case["expected_tools_hint"])
     if test_case["expected_tool_counts"]:
         tool_count_verify(output["Response"], test_case["expected_tool_counts"])
-    eval_questions_criteria(output["Raw Checkpoint"], test_case["eval_questions"], test_case["eval_inputs"], test_case["query"])
+    eval_questions_criteria(
+        output["Raw Checkpoint"],
+        test_case["eval_questions"],
+        test_case["eval_inputs"],
+        test_case["query"],
+    )
+
 
 def run_test(test_case):
     print("Starting Tests...")
-    if os.path.exists(backup_database_path) or (os.path.isdir(backup_path) and os.listdir(backup_path)):
-        raise RuntimeError("Older backuped database exists. Recover it before proceeding")
+    if os.path.exists(backup_database_path) or (
+        os.path.isdir(backup_path) and os.listdir(backup_path)
+    ):
+        raise RuntimeError(
+            "Older backuped database exists. Recover it before proceeding"
+        )
     os.makedirs(backup_path, exist_ok=True)
     shutil.move(database_path, backup_path)
     result = None
     try:
         if test_case["test-folder"] and test_case["depends-on"]:
-            raise TestFailed("Invalid Test Case found with two folders \"depends-on\" and \"test-folder\"")
+            raise TestFailed(
+                'Invalid Test Case found with two folders "depends-on" and "test-folder"'
+            )
 
         case_folder = None
         if test_case["test-folder"]:
-            case_folder = os.path.join(test_case_data_path, test_case["test-folder"], "DataBase")
+            case_folder = os.path.join(
+                test_case_data_path, test_case["test-folder"], "DataBase"
+            )
         elif test_case["depends-on"]:
-            case_folder = os.path.join(test_case_output_path, test_case["depends-on"], "DataBase")
+            case_folder = os.path.join(
+                test_case_output_path, test_case["depends-on"], "DataBase"
+            )
 
-        case_output_folder = os.path.join(test_case_output_path, test_case["id"], "DataBase")
+        case_output_folder = os.path.join(
+            test_case_output_path, test_case["id"], "DataBase"
+        )
         if os.path.isdir(case_output_folder):
             shutil.rmtree(case_output_folder)
 
         if case_folder is not None and not os.path.isdir(case_folder):
             raise TestFailed(f"Input folder with path {case_folder} not found")
-        
+
         if case_folder is not None:
             shutil.copytree(case_folder, database_path)
         else:
@@ -344,7 +413,9 @@ def run_test(test_case):
         result = f"Test Case {test_case['id']} passed"
     except TestFailed as e:
         result = f"Test Case {test_case['id']} failed due to {e}"
-        case_output_folder = os.path.join(test_case_output_path, "failed", test_case["id"], "DataBase")
+        case_output_folder = os.path.join(
+            test_case_output_path, "failed", test_case["id"], "DataBase"
+        )
     finally:
         print("Stopping Tests...")
         stop(20)
@@ -359,12 +430,14 @@ def run_test(test_case):
     if result:
         return result
 
+
 def log_and_test(test_case):
     output = run_test(test_case)
     if output:
         print(output)
         with open("tests.log", "a", encoding="utf-8") as file:
             file.write(f"{output}\n")
+
 
 if __name__ == "__main__":
     with open("tests.log", "w", encoding="utf-8") as file:

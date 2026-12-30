@@ -3,6 +3,7 @@ import re
 from bs4 import BeautifulSoup
 from markdownify import markdownify
 
+
 class ScientificHTMLExtractor:
     def __init__(self):
         self.eq_counter = 1

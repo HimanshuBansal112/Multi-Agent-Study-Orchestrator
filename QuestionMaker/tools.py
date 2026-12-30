@@ -126,12 +126,35 @@ def count_generated() -> dict:
 )
 @log_tool_call
 def add_mcq(
-    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
-    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
-    options: Annotated[list[str], Field(min_length=4, max_length=4, description="Exactly 4 answer options.")],
-    correct_option_index: Annotated[int, Field(ge=0, le=3, description="0-based index of the correct option (0 to 3).")],
-    correct_option_explanation: Annotated[str, Field(max_length=600, description="Explanation shown when answered correctly (max 600 characters).")],
-    incorrect_option_explanation: Annotated[str, Field(max_length=600, description="Explanation shown when answered incorrectly (max 600 characters).")],
+    question_title: Annotated[
+        str, Field(max_length=100, description="Question title (max 100 characters).")
+    ],
+    question_description: Annotated[
+        str,
+        Field(max_length=300, description="Question description (max 300 characters)."),
+    ],
+    options: Annotated[
+        list[str],
+        Field(min_length=4, max_length=4, description="Exactly 4 answer options."),
+    ],
+    correct_option_index: Annotated[
+        int,
+        Field(ge=0, le=3, description="0-based index of the correct option (0 to 3)."),
+    ],
+    correct_option_explanation: Annotated[
+        str,
+        Field(
+            max_length=600,
+            description="Explanation shown when answered correctly (max 600 characters).",
+        ),
+    ],
+    incorrect_option_explanation: Annotated[
+        str,
+        Field(
+            max_length=600,
+            description="Explanation shown when answered incorrectly (max 600 characters).",
+        ),
+    ],
 ):
     data = load()
     if data["mcq"] > req_mcq - 1:
@@ -176,11 +199,41 @@ def add_mcq(
 )
 @log_tool_call
 def add_multi_choice(
-    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
-    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
-    options: Annotated[list[str], Field(min_length=4, max_length=4, description="Exactly 4 answer options.")],
-    correct_options_index: Annotated[list[Annotated[int, Field(ge=0, le=3, description="0-based index of a correct option (0 to 3).")]], Field(min_length=1, max_length=4, description="1 to 4 0-based indices of correct options (each 0 to 3).")],
-    general_explanation: Annotated[str, Field(max_length=600, description="Explanation shown for the question (max 600 characters).")],
+    question_title: Annotated[
+        str, Field(max_length=100, description="Question title (max 100 characters).")
+    ],
+    question_description: Annotated[
+        str,
+        Field(max_length=300, description="Question description (max 300 characters)."),
+    ],
+    options: Annotated[
+        list[str],
+        Field(min_length=4, max_length=4, description="Exactly 4 answer options."),
+    ],
+    correct_options_index: Annotated[
+        list[
+            Annotated[
+                int,
+                Field(
+                    ge=0,
+                    le=3,
+                    description="0-based index of a correct option (0 to 3).",
+                ),
+            ]
+        ],
+        Field(
+            min_length=1,
+            max_length=4,
+            description="1 to 4 0-based indices of correct options (each 0 to 3).",
+        ),
+    ],
+    general_explanation: Annotated[
+        str,
+        Field(
+            max_length=600,
+            description="Explanation shown for the question (max 600 characters).",
+        ),
+    ],
 ):
     data = load()
     if data["multi_choice"] > req_multi - 1:
@@ -228,10 +281,34 @@ def add_multi_choice(
 )
 @log_tool_call
 def add_blank(
-    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
-    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
-    answers: Annotated[list[Annotated[str, Field(max_length=50, description="Accepted answer (max 50 characters).")]], Field(min_length=1, description="At least 1 accepted answer (each max 50 characters).")],
-    general_explanation: Annotated[str, Field(max_length=600, description="Explanation shown for the question (max 600 characters).")],
+    question_title: Annotated[
+        str, Field(max_length=100, description="Question title (max 100 characters).")
+    ],
+    question_description: Annotated[
+        str,
+        Field(max_length=300, description="Question description (max 300 characters)."),
+    ],
+    answers: Annotated[
+        list[
+            Annotated[
+                str,
+                Field(
+                    max_length=50, description="Accepted answer (max 50 characters)."
+                ),
+            ]
+        ],
+        Field(
+            min_length=1,
+            description="At least 1 accepted answer (each max 50 characters).",
+        ),
+    ],
+    general_explanation: Annotated[
+        str,
+        Field(
+            max_length=600,
+            description="Explanation shown for the question (max 600 characters).",
+        ),
+    ],
 ):
     data = load()
     if data["fill_in_blank"] > req_blank - 1:
@@ -272,7 +349,7 @@ def add_blank(
     description="Retreives saved question that is made now or in past. It may not have access to question that are deleted.",
 )
 @log_tool_call
-def retreive_question(index:int):
+def retreive_question(index: int):
     data = load()
     if index < 0:
         return "Invalid negative index"
@@ -280,6 +357,7 @@ def retreive_question(index:int):
         return data["data"][index]
     else:
         return "Index out of range"
+
 
 if __name__ == "__main__":
     tool_logger.info(f"SERVER START name={mcp.name}")

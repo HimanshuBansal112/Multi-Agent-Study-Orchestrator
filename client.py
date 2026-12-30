@@ -12,7 +12,13 @@ import instructor
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.mcp import MCPAdapter
 from langgraph.checkpoint.memory import MemorySaver
@@ -38,6 +44,7 @@ if os.path.isfile("DataBase/test.lock"):
     is_test = True
     with open("DataBase/test.lock", "a") as f:
         f.write("\n#Applied the rule - By Server")
+
 
 def list_checkpoints(thread_id: str):
     config = {"configurable": {"thread_id": thread_id}}
@@ -109,7 +116,7 @@ class SubAgent:
         self.history = []
         self.MCP_name = MCP_name
         self.MCP_port = MCP_port
-    
+
     def preprocess_gemini_history(
         self, history: list[BaseMessage], query: str, max_context: int
     ) -> list[BaseMessage]:
@@ -127,7 +134,9 @@ class SubAgent:
                         if isinstance(item, dict):
                             if item.get("type") == "thinking":
                                 continue
-                            chat_parts.append(item.get("text", "") or item.get("content", ""))
+                            chat_parts.append(
+                                item.get("text", "") or item.get("content", "")
+                            )
                         elif isinstance(item, str):
                             chat_parts.append(item)
                     content = " ".join(part for part in chat_parts if part).strip()
@@ -154,7 +163,7 @@ class SubAgent:
             trimmed_chat = merged_tool_split[-(max_context * 2) :]
         else:
             trimmed_chat = merged_tool_split
-        
+
         while trimmed_chat and not isinstance(trimmed_chat[0], HumanMessage):
             trimmed_chat.pop(0)
 
@@ -675,7 +684,11 @@ def launch_server(server):
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
-        "env": {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8:replace"},
+        "env": {
+            **os.environ,
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONIOENCODING": "utf-8:replace",
+        },
     }
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -866,9 +879,11 @@ class QueryRequest(BaseModel):
     query: str
     thread_id: str = None
 
+
 @app.get("/health", status_code=200)
 def health_check():
     return {"status": "healthy"}
+
 
 @app.post("/chat")
 async def chat_endpoint(request: QueryRequest):
