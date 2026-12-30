@@ -371,8 +371,6 @@ if __name__ == "__main__":
         file.write(f"")
     with open("test.json", "r", encoding="utf-8") as file:
         test_cases = json.load(file)
-    log_and_test(test_cases["test_cases"][8])
-    exit()
-    #for test_case in test_cases["test_cases"]:
-    #    log_and_test(test_case)
+    for test_case in test_cases["test_cases"]:
+        log_and_test(test_case)
     shutil.rmtree(test_case_output_path)
