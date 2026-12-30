@@ -785,6 +785,9 @@ class QueryRequest(BaseModel):
     query: str
     thread_id: str = None
 
+@app.get("/health", status_code=200)
+def health_check():
+    return {"status": "healthy"}
 
 @app.post("/chat")
 async def chat_endpoint(request: QueryRequest):
