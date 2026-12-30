@@ -4,6 +4,8 @@ import logging
 import os
 from functools import wraps
 from pathlib import Path
+from typing import Annotated
+from pydantic import Field
 
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import Image
@@ -126,28 +128,16 @@ def count_generated() -> dict:
 )
 @log_tool_call
 def add_mcq(
-    question_title: str,
-    question_description: str,
-    options: list[str],
-    correct_option_index: int,
-    correct_option_explanation: str,
-    incorrect_option_explanation: str,
+    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
+    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
+    options: Annotated[list[str], Field(min_length=4, max_length=4, description="Exactly 4 answer options.")],
+    correct_option_index: Annotated[int, Field(ge=0, le=3, description="0-based index of the correct option (0 to 3).")],
+    correct_option_explanation: Annotated[str, Field(max_length=600, description="Explanation shown when answered correctly (max 600 characters).")],
+    incorrect_option_explanation: Annotated[str, Field(max_length=600, description="Explanation shown when answered incorrectly (max 600 characters).")],
 ):
     data = load()
     if data["mcq"] > req_mcq - 1:
         return f"More than {req_mcq} MCQs are not allowed."
-    if len(options) != 4:
-        return "Failed! Options should be of length 4."
-    if correct_option_index > 3 or correct_option_index < 0:
-        return "Invalid index! It should be 0-3."
-    if len(correct_option_explanation) > 600:
-        return "Overflow of correct option explanation!!! Size of explanation should be below 600 characters."
-    if len(incorrect_option_explanation) > 600:
-        return "Overflow of incorrect option explanation!!! Size of explanation should be below 600 characters."
-    if len(question_description) > 300:
-        return "Overflow of question description!!! Size of question description should be below 300 characters."
-    if len(question_title) > 100:
-        return "Overflow of question title!!! Size of question title should be below 100 characters."
 
     values = {
         "createItem": {
@@ -188,28 +178,15 @@ def add_mcq(
 )
 @log_tool_call
 def add_multi_choice(
-    question_title: str,
-    question_description: str,
-    options: list[str],
-    correct_options_index: list[int],
-    general_explanation: str,
+    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
+    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
+    options: Annotated[list[str], Field(min_length=4, max_length=4, description="Exactly 4 answer options.")],
+    correct_options_index: Annotated[list[Annotated[int, Field(ge=0, le=3, description="0-based index of a correct option (0 to 3).")]], Field(min_length=1, max_length=4, description="1 to 4 0-based indices of correct options (each 0 to 3).")],
+    general_explanation: Annotated[str, Field(max_length=600, description="Explanation shown for the question (max 600 characters).")],
 ):
     data = load()
     if data["multi_choice"] > req_multi - 1:
         return f"More than {req_multi} multi-choice are not allowed."
-    if len(options) != 4:
-        return "Failed! Options should be of length 4."
-    if len(correct_options_index) < 1:
-        return "Invalid count! There should be 1-4 correct options."
-    for index in correct_options_index:
-        if index > 3 or index < 0:
-            return "Invalid index! It should be 0-3."
-    if len(general_explanation) > 600:
-        return "Overflow of correct option general_explanation!!! Size of general_explanation should be below 600 characters."
-    if len(question_description) > 300:
-        return "Overflow of question description!!! Size of question description should be below 300 characters."
-    if len(question_title) > 100:
-        return "Overflow of question title!!! Size of question title should be below 100 characters."
 
     values = {
         "createItem": {
@@ -253,25 +230,14 @@ def add_multi_choice(
 )
 @log_tool_call
 def add_blank(
-    question_title: str,
-    question_description: str,
-    answers: list[str],
-    general_explanation: str,
+    question_title: Annotated[str, Field(max_length=100, description="Question title (max 100 characters).")],
+    question_description: Annotated[str, Field(max_length=300, description="Question description (max 300 characters).")],
+    answers: Annotated[list[Annotated[str, Field(max_length=50, description="Accepted answer (max 50 characters).")]], Field(min_length=1, description="At least 1 accepted answer (each max 50 characters).")],
+    general_explanation: Annotated[str, Field(max_length=600, description="Explanation shown for the question (max 600 characters).")],
 ):
     data = load()
     if data["fill_in_blank"] > req_blank - 1:
         return f"More than {req_blank} Fill-in Blanks are not allowed."
-    if len(general_explanation) > 600:
-        return "Overflow of correct option general_explanation!!! Size of general_explanation should be below 600 characters."
-    if len(question_description) > 300:
-        return "Overflow of question description!!! Size of question description should be below 300 characters."
-    if len(question_title) > 100:
-        return "Overflow of question title!!! Size of question title should be below 100 characters."
-    if len(answers) == 0:
-        return "Empty answer not allowed."
-    for answer in answers:
-        if len(answer) > 50:
-            return "Overflow of answer!!! Size of answer should be below 50 characters."
 
     values = {
         "createItem": {
