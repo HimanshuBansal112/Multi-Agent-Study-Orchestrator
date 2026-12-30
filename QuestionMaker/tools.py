@@ -99,11 +99,11 @@ def Reads_notes() -> str:
 @log_tool_call
 def check_remaining() -> dict:
     data = load()
-    counts = {"mcq": 0, "multi_choice": 0, "fill_in_blank": 0}
-    counts["single correct mcq"] = max(0, req_mcq - data["mcq"])
-    counts["multi correct mcq"] = max(0, req_multi - data["multi_choice"])
-    counts["fill_in_blank"] = max(0, req_blank - data["fill_in_blank"])
-    return counts
+    return {
+        "single correct mcq": max(0, req_mcq - data["mcq"]),
+        "multi correct mcq": max(0, req_multi - data["multi_choice"]),
+        "fill_in_blank": max(0, req_blank - data["fill_in_blank"]),
+    }
 
 
 @mcp.tool(
@@ -113,11 +113,11 @@ def check_remaining() -> dict:
 @log_tool_call
 def count_generated() -> dict:
     data = load()
-    counts = {"mcq": 0, "multi_choice": 0, "fill_in_blank": 0}
-    counts["single correct mcq"] = max(0, data["mcq"])
-    counts["multi correct mcq"] = max(0, data["multi_choice"])
-    counts["fill_in_blank"] = max(0, data["fill_in_blank"])
-    return counts
+    return {
+        "single correct mcq": max(0, data["mcq"]),
+        "multi correct mcq": max(0, data["multi_choice"]),
+        "fill_in_blank": max(0, data["fill_in_blank"]),
+    }
 
 
 @mcp.tool(
