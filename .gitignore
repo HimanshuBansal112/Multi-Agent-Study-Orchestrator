@@ -10,6 +10,7 @@ wheels/
 uv.lock
 .python-version
 pyproject.toml
+src/
 
 # Virtual environments
 .venv
@@ -22,3 +23,6 @@ pdf/
 #Junk files
 *.log
 .ruff_cache/
+
+#Tests
+tests/output
