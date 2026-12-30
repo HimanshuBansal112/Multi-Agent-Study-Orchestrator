@@ -28,7 +28,7 @@ A multi-agent study orchestration platform built with LangGraph, FastAPI, and a 
 
 ## Technology Stack
 
-- **Backend:** Python, FastAPI, MCP (`MCPServer`), LangGraph, LangChain, Instructor, LlamaIndex, Qdrant (local vector store), custom HTML-to-Markdown extraction, Uvicorn
+- **Backend:** Python, FastAPI, MCP (`MCPServer` servers; `langchain.mcp` / FastMCP client), LangGraph, LangChain, Instructor, LlamaIndex, Qdrant (local vector store), custom HTML-to-Markdown extraction, Uvicorn
 - **Frontend:** HTML, CSS, JavaScript
 
 ---
