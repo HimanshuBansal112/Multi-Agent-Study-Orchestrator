@@ -15,7 +15,8 @@ pyproject.toml
 .venv
 
 #DataBase files
-DataBase/
+DataBase/*
+!DataBase/.env.example
 pdf/
 
 #Junk files
