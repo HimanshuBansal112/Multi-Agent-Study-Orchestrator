@@ -33,7 +33,11 @@ from copy import deepcopy
 from typing import Any
 
 max_history = 5
-
+is_test = False
+if os.path.isfile("DataBase/test.lock"):
+    is_test = True
+    with open("DataBase/test.lock", "a") as f:
+        f.write("\n#Applied the rule - By Server")
 
 def list_checkpoints(thread_id: str):
     config = {"configurable": {"thread_id": thread_id}}
@@ -170,15 +174,27 @@ class SubAgent:
         tools = await self.client.list_tools()
         api_key = os.getenv("GOOGLE_API_KEY")
 
-        self.llm = ChatGoogleGenerativeAI(
-            model="gemini-3.5-flash-lite",
-            temperature=0,
-            max_tokens=16384 * 8,
-            timeout=None,
-            max_retries=2,
-            google_api_key=api_key,
-            streaming=True,
-        )
+        if is_test:
+            self.llm = ChatGoogleGenerativeAI(
+                model="gemini-3.5-flash-lite",
+                temperature=0,
+                top_k=1,
+                max_tokens=16384 * 8,
+                timeout=None,
+                max_retries=2,
+                google_api_key=api_key,
+                streaming=True,
+            )
+        else:
+            self.llm = ChatGoogleGenerativeAI(
+                model="gemini-3.5-flash-lite",
+                temperature=0,
+                max_tokens=16384 * 8,
+                timeout=None,
+                max_retries=2,
+                google_api_key=api_key,
+                streaming=True,
+            )
 
         self.agent = create_agent(
             self.llm, tools, system_prompt=sub_agent_prompts[self.name]
@@ -584,14 +600,33 @@ Rules:
         elif isinstance(msg, SystemMessage):
             formatted_messages.append({"role": "system", "content": msg.content})
 
-    evaluation = await asyncio.to_thread(
-        structured_manager.chat.completions.create,
-        model="deepseek/deepseek-v4.1-flash-1214",
-        response_model=RoutingDirective,
-        messages=formatted_messages,
-        max_tokens=16384 * 4,
-        temperature=0,
-    )
+    evaluation = None
+    if is_test:
+        evaluation = await asyncio.to_thread(
+            structured_manager.chat.completions.create,
+            model="deepseek/deepseek-v4.1-flash-1214",
+            response_model=RoutingDirective,
+            messages=formatted_messages,
+            max_tokens=16384 * 4,
+            temperature=0,
+            seed=42,
+            extra_body={
+                "top_k": 1,
+                "provider": {
+                    "order": ["DeepInfra"],
+                    "allow_fallbacks": False,
+                },
+            },
+        )
+    else:
+        evaluation = await asyncio.to_thread(
+            structured_manager.chat.completions.create,
+            model="deepseek/deepseek-v4.1-flash-1214",
+            response_model=RoutingDirective,
+            messages=formatted_messages,
+            max_tokens=16384 * 4,
+            temperature=0,
+        )
 
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
