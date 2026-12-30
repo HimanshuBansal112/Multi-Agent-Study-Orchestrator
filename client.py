@@ -635,25 +635,63 @@ processes = []
 
 
 def launch_server(server):
-    p = subprocess.Popen(
-        server["cmd"],
-        cwd=server["cwd"],
-        creationflags=(
-            subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        ),
-    )
+    kwargs = {
+        "cwd": server["cwd"],
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "env": {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8:replace"},
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+
+    p = subprocess.Popen(server["cmd"], **kwargs)
     processes.append(p)
 
 
-def stop(timeout):
-    for p in processes:
-        p.terminate()
-
-    for p in processes:
+def _kill_tree(p):
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(p.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
         try:
-            p.wait(timeout=timeout)
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def stop(timeout):
+    alive = [p for p in processes if p.poll() is None]
+
+    for p in alive:
+        try:
+            if os.name == "nt":
+                p.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                os.killpg(p.pid, signal.SIGTERM)
+        except OSError as e:
+            if p.poll() is None:
+                print(f"Could not signal PID {p.pid}: {e}")
+
+    deadline = time.monotonic() + timeout
+    for p in alive:
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            p.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
-            p.kill()
+            _kill_tree(p)
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    processes[:] = [p for p in processes if p.poll() is None]
 
 
 def start():
@@ -773,7 +811,7 @@ async def lifespan(app: FastAPI):
     yield
 
     print("Stopping MCP Servers")
-    stop(5)
+    stop(8)
     print("MCP Servers Stopped")
 
 
