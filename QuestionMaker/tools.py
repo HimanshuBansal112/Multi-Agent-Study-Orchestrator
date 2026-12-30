@@ -7,8 +7,6 @@ from pathlib import Path
 from typing import Annotated
 from pydantic import Field
 
-from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import Image
 from mcp.server.mcpserver import MCPServer, Context
 
 path = str((Path(__file__).parent / "..").resolve())
@@ -25,7 +23,7 @@ mcp = MCPServer(name="Making_Q_and_A_Form")
 tool_logger = logging.getLogger("mcp_tools")
 tool_logger.setLevel(logging.INFO)
 
-file_handler = logging.FileHandler("fastmcp.log", mode="a", encoding="utf-8")
+file_handler = logging.FileHandler("mcp.log", mode="a", encoding="utf-8")
 formatter = logging.Formatter("%(asctime)s [%(levelname)s] - %(message)s")
 file_handler.setFormatter(formatter)
 tool_logger.addHandler(file_handler)

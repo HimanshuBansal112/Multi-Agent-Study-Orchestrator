@@ -13,8 +13,6 @@ from pathlib import Path
 
 import pymupdf
 from bs4 import BeautifulSoup, NavigableString
-from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import Image
 from mcp.server.mcpserver import MCPServer, Context
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pypdf import PdfReader, PdfWriter
@@ -30,7 +28,7 @@ mcp = MCPServer(name="Study_Materials_and_Notes")
 tool_logger = logging.getLogger("mcp_tools")
 tool_logger.setLevel(logging.INFO)
 
-file_handler = logging.FileHandler("fastmcp.log", mode="a", encoding="utf-8")
+file_handler = logging.FileHandler("mcp.log", mode="a", encoding="utf-8")
 formatter = logging.Formatter("%(asctime)s [%(levelname)s] - %(message)s")
 file_handler.setFormatter(formatter)
 tool_logger.addHandler(file_handler)

@@ -7,8 +7,6 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
-from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import Image
 from html_rag import compare, create_embeddings, get_embeddings, ScientificHTMLExtractor
 from mcp.server.mcpserver import MCPServer, Context
 
@@ -24,7 +22,7 @@ mcp = MCPServer(name="Explainer_And_Doubts_Solver")
 tool_logger = logging.getLogger("mcp_tools")
 tool_logger.setLevel(logging.INFO)
 
-file_handler = logging.FileHandler("fastmcp.log", mode="a", encoding="utf-8")
+file_handler = logging.FileHandler("mcp.log", mode="a", encoding="utf-8")
 formatter = logging.Formatter("%(asctime)s [%(levelname)s] - %(message)s")
 file_handler.setFormatter(formatter)
 tool_logger.addHandler(file_handler)
