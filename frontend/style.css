@@ -96,6 +96,7 @@ body {
     letter-spacing: -0.5px;
     background: linear-gradient(to right, #ffffff, #d1d5db);
     -webkit-background-clip: text;
+    background-clip: text;
     -webkit-text-fill-color: transparent;
 }
 
@@ -219,6 +220,8 @@ body {
     display: flex;
     flex-direction: column;
     max-width: 85%;
+    flex-shrink: 0;
+    contain: layout style;
     animation: slideUp 0.3s ease-out;
 }
 
@@ -236,6 +239,7 @@ body {
     line-height: 1.6;
     font-size: 15px;
     position: relative;
+    overflow-wrap: break-word;
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
 }
 
@@ -258,6 +262,8 @@ body {
     display: flex;
     align-self: flex-start;
     width: 100%;
+    flex-shrink: 0;
+    contain: layout style;
     margin: 8px 0;
     animation: fadeIn 0.3s ease-out;
 }
@@ -285,6 +291,8 @@ body {
     display: flex;
     flex-direction: column;
     width: 100%;
+    flex-shrink: 0;
+    contain: layout style;
     background: rgba(30, 41, 59, 0.3);
     border-left: 3px solid var(--primary);
     padding: 12px 18px;
@@ -310,6 +318,7 @@ body {
     line-height: 1.5;
     color: var(--text-main);
     font-family: 'JetBrains Mono', monospace;
+    overflow-wrap: break-word;
 }
 
 .thinking-dropdown {
@@ -318,6 +327,8 @@ body {
     border-radius: 8px;
     margin: 12px 0;
     overflow: hidden;
+    flex-shrink: 0;
+    contain: layout style;
     font-size: 14px;
     animation: fadeIn 0.3s ease-out;
 }
@@ -360,6 +371,7 @@ body {
     color: #d1d5db;
     line-height: 1.6;
     white-space: pre-wrap;
+    overflow-wrap: break-word;
     background: rgba(0, 0, 0, 0.15);
     font-family: 'JetBrains Mono', monospace;
     font-size: 13px;
