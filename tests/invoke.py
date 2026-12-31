@@ -133,6 +133,12 @@ def start():
 
 def wait_for_server(interval: int):
     while True:
+        for p in processes:
+            if p.poll() is not None:
+                raise RuntimeError(
+                    f"client.py PID {p.pid} exited early with code {p.returncode}. "
+                    "Check client_test.log."
+                )
         try:
             response = requests.get("http://127.0.0.1:8080/health", timeout=2)
             if response.status_code == 200:

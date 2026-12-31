@@ -765,6 +765,40 @@ def start():
         launch_server(s)
 
 
+async def _is_port_open(port: int) -> bool:
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection("127.0.0.1", port), timeout=1.0
+        )
+        writer.close()
+        await writer.wait_closed()
+        return True
+    except OSError, asyncio.TimeoutError:
+        return False
+
+
+async def wait_for_mcp_ports(ports: list[int], timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    pending = set(ports)
+    while pending:
+        for p in processes:
+            if p.poll() is not None:
+                raise RuntimeError(
+                    f"MCP server PID {p.pid} exited early with code {p.returncode}."
+                )
+        for port in list(pending):
+            if await _is_port_open(port):
+                pending.discard(port)
+        if pending:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Timed out waiting for MCP server port(s): {sorted(pending)}"
+                )
+            await asyncio.sleep(0.5)
+
+
+MCP_PORTS = [8000, 8001, 8002]
+
 notes = None
 questions = None
 explainer = None
@@ -774,93 +808,103 @@ orchestrator = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("Starting MCP Servers")
-    start()
-    await asyncio.sleep(5)
-    print("MCP Servers Started")
-
-    global notes, questions, explainer, structured_manager, orchestrator
-    print("Starting Agents")
-    notes = SubAgent("notes", "MCP_Notes", "8000")
-    await notes.create()
-
-    questions = SubAgent("questions", "MCP_Questions", "8001")
-    await questions.create()
-
-    explainer = SubAgent("explainer", "Explainer_And_Doubts_Solver", "8002")
-    await explainer.create()
-
-    llm = OpenAI(
-        base_url="https://openrouter.ai/api/v1",
-        api_key=os.getenv("OPENROUTER_API_KEY"),
-    )
-
-    structured_manager = instructor.from_openai(llm, mode=instructor.Mode.MD_JSON)
-
-    builder = StateGraph(SuperManagerState)
-
-    builder.add_node("Trim_Sub_Histories", trim_sub_histories_node)
-    builder.add_node("Orchestrator_Manager", orchestrator_manager_node)
-    builder.add_node("Notes_Agent", make_agent_node("notes", "Notes_Agent"))
-    builder.add_node(
-        "Question_Maker_Agent", make_agent_node("questions", "Question_Maker_Agent")
-    )
-    builder.add_node("Explainer_Agent", make_agent_node("explainer", "Explainer_Agent"))
-    builder.add_node("Retry_Handler", retry_handler)
-
-    def routing_edge(state: SuperManagerState):
-        worker = state["current_worker"]
-
-        VALID_WORKERS = {
-            "Notes_Agent",
-            "Question_Maker_Agent",
-            "Explainer_Agent",
-            "FINISH",
-        }
-
-        if worker not in VALID_WORKERS:
-            print(f"System: Invalid worker '{worker}'. Choose a valid one.")
-            with open("error.log", "a", encoding="utf-8") as file:
-                file.write(
-                    f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] System: Invalid worker '{worker}'. Choose a valid one.\n"
-                )
-            return "RETRY"
-
-        return worker
-
-    builder.add_conditional_edges(
-        "Orchestrator_Manager",
-        routing_edge,
-        {
-            "Notes_Agent": "Notes_Agent",
-            "Question_Maker_Agent": "Question_Maker_Agent",
-            "Explainer_Agent": "Explainer_Agent",
-            "RETRY": "Retry_Handler",
-            "FINISH": END,
-        },
-    )
-
-    builder.add_edge("Retry_Handler", "Orchestrator_Manager")
-    builder.add_edge("Notes_Agent", "Orchestrator_Manager")
-    builder.add_edge("Question_Maker_Agent", "Orchestrator_Manager")
-    builder.add_edge("Explainer_Agent", "Orchestrator_Manager")
-
-    builder.add_edge(START, "Trim_Sub_Histories")
-    builder.add_edge("Trim_Sub_Histories", "Orchestrator_Manager")
-
-    orchestrator = builder.compile(checkpointer=MemorySaver())
-
-    with open("agent_orchestrator.log", "a", encoding="utf-8") as file:
-        file.write(
-            f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Session Started \n"
+    busy_ports = [port for port in MCP_PORTS if await _is_port_open(port)]
+    if busy_ports:
+        raise RuntimeError(
+            f"MCP port(s) already in use: {busy_ports}. "
+            "Stop leftover MCP server processes before starting client.py."
         )
 
-    print("Agent Started\n")
-    yield
+    print("Starting MCP Servers")
+    start()
+    try:
+        await wait_for_mcp_ports(MCP_PORTS, timeout=60.0)
+        print("MCP Servers Started")
 
-    print("Stopping MCP Servers")
-    stop(8)
-    print("MCP Servers Stopped")
+        global notes, questions, explainer, structured_manager, orchestrator
+        print("Starting Agents")
+        notes = SubAgent("notes", "MCP_Notes", "8000")
+        await notes.create()
+
+        questions = SubAgent("questions", "MCP_Questions", "8001")
+        await questions.create()
+
+        explainer = SubAgent("explainer", "Explainer_And_Doubts_Solver", "8002")
+        await explainer.create()
+
+        llm = OpenAI(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+        )
+
+        structured_manager = instructor.from_openai(llm, mode=instructor.Mode.MD_JSON)
+
+        builder = StateGraph(SuperManagerState)
+
+        builder.add_node("Trim_Sub_Histories", trim_sub_histories_node)
+        builder.add_node("Orchestrator_Manager", orchestrator_manager_node)
+        builder.add_node("Notes_Agent", make_agent_node("notes", "Notes_Agent"))
+        builder.add_node(
+            "Question_Maker_Agent", make_agent_node("questions", "Question_Maker_Agent")
+        )
+        builder.add_node(
+            "Explainer_Agent", make_agent_node("explainer", "Explainer_Agent")
+        )
+        builder.add_node("Retry_Handler", retry_handler)
+
+        def routing_edge(state: SuperManagerState):
+            worker = state["current_worker"]
+
+            VALID_WORKERS = {
+                "Notes_Agent",
+                "Question_Maker_Agent",
+                "Explainer_Agent",
+                "FINISH",
+            }
+
+            if worker not in VALID_WORKERS:
+                print(f"System: Invalid worker '{worker}'. Choose a valid one.")
+                with open("error.log", "a", encoding="utf-8") as file:
+                    file.write(
+                        f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] System: Invalid worker '{worker}'. Choose a valid one.\n"
+                    )
+                return "RETRY"
+
+            return worker
+
+        builder.add_conditional_edges(
+            "Orchestrator_Manager",
+            routing_edge,
+            {
+                "Notes_Agent": "Notes_Agent",
+                "Question_Maker_Agent": "Question_Maker_Agent",
+                "Explainer_Agent": "Explainer_Agent",
+                "RETRY": "Retry_Handler",
+                "FINISH": END,
+            },
+        )
+
+        builder.add_edge("Retry_Handler", "Orchestrator_Manager")
+        builder.add_edge("Notes_Agent", "Orchestrator_Manager")
+        builder.add_edge("Question_Maker_Agent", "Orchestrator_Manager")
+        builder.add_edge("Explainer_Agent", "Orchestrator_Manager")
+
+        builder.add_edge(START, "Trim_Sub_Histories")
+        builder.add_edge("Trim_Sub_Histories", "Orchestrator_Manager")
+
+        orchestrator = builder.compile(checkpointer=MemorySaver())
+
+        with open("agent_orchestrator.log", "a", encoding="utf-8") as file:
+            file.write(
+                f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Session Started \n"
+            )
+
+        print("Agent Started\n")
+        yield
+    finally:
+        print("Stopping MCP Servers")
+        stop(8)
+        print("MCP Servers Stopped")
 
 
 app = FastAPI(title="Pipeline Notes-Quiz API", lifespan=lifespan)
