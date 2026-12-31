@@ -9,10 +9,13 @@ let currentThreadId = '';
 let activeController = null;
 let lastRunningAgent = undefined;
 let streamSeq = 0;
+let savedThreads = [];
+let savedThreadsTotal = 0;
 
 window.addEventListener('DOMContentLoaded', () => {
     startNewThread();
     checkBackendConnection();
+    loadThreads();
 
     document.getElementById('chat-input').addEventListener('input', function() {
         const btn = document.getElementById('send-btn');
@@ -44,13 +47,198 @@ function startNewThread() {
     }
 
     currentThreadId = generateThreadId();
-    document.getElementById('thread-id-display').innerText = currentThreadId;
-
     const container = document.getElementById('chat-container');
     container.innerHTML = '';
 
     stopStreamingState();
     setAgentRunningState(null);
+    updateThreadDropdown();
+}
+
+function updateThreadDropdown() {
+    const selectEl = document.getElementById('thread-select');
+    const countEl = document.getElementById('thread-count');
+    if (countEl) {
+        countEl.textContent = String(savedThreadsTotal);
+    }
+    if (!selectEl) return;
+
+    selectEl.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    const hasCurrentInSaved = savedThreads.some(t => t.thread_id === currentThreadId);
+
+    if (currentThreadId && !hasCurrentInSaved) {
+        const currentOpt = document.createElement('option');
+        currentOpt.value = currentThreadId;
+        currentOpt.textContent = `${currentThreadId} (new)`;
+        fragment.appendChild(currentOpt);
+    }
+
+    for (let i = 0; i < savedThreads.length; i++) {
+        const t = savedThreads[i];
+        const opt = document.createElement('option');
+        opt.value = t.thread_id;
+        opt.textContent = `${t.thread_id} (${t.message_count})`;
+        if (t.preview) {
+            opt.title = t.preview;
+        }
+        fragment.appendChild(opt);
+    }
+
+    selectEl.appendChild(fragment);
+    if (currentThreadId) {
+        selectEl.value = currentThreadId;
+    }
+}
+
+function handleThreadSelect(threadId) {
+    if (!threadId) return;
+    const isSaved = savedThreads.some(t => t.thread_id === threadId);
+    if (!isSaved) {
+        currentThreadId = threadId;
+        return;
+    }
+    return selectThread(threadId);
+}
+
+async function loadThreads() {
+    try {
+        const res = await fetch(`${BACKEND_BASE}/threads`);
+        if (!res.ok) return;
+        const data = await res.json();
+        savedThreads = Array.isArray(data.threads) ? data.threads : [];
+        savedThreadsTotal = typeof data.total === 'number' ? data.total : savedThreads.length;
+        updateThreadDropdown();
+    } catch (e) {
+        console.error('Error loading threads: ', e);
+    }
+}
+
+function renderThreadMessagesHtml(messages) {
+    let html = '';
+    for (let i = 0; i < messages.length; i++) {
+        const msg = messages[i];
+        const contentHtml = escapeHtml(msg.content || '').replace(/\n/g, '<br>');
+
+        if (msg.kind === 'human') {
+            const editBtnHtml = `
+                <div class="message-meta">
+                    <button class="action-btn edit-btn" onclick="triggerEdit(this)">
+                        <svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+                        Edit
+                    </button>
+                </div>
+            `;
+            html += `
+                <div class="message-row human">
+                    <div class="message-bubble">${contentHtml}</div>
+                    ${editBtnHtml}
+                </div>
+            `;
+        } else if (msg.kind === 'directive') {
+            const target = msg.target || 'Worker';
+            html += `
+                <div class="directive-row">
+                    <div class="directive-header">
+                        <span>Orchestrator ➜ ${escapeHtml(target)}</span>
+                        <button class="action-btn retry-btn" onclick="triggerRetry(this)">
+                            ${RETRY_ICON_SVG}
+                            Retry
+                        </button>
+                    </div>
+                    <div class="directive-content">"${contentHtml}"</div>
+                </div>
+            `;
+        } else if (msg.kind === 'agent') {
+            const speaker = msg.speaker || 'Agent';
+            html += `
+                <div class="message-row ai">
+                    <div class="message-bubble" style="background: rgba(30, 41, 59, 0.45); border-color: rgba(255, 255, 255, 0.04);">
+                        <div class="agent-output-header" style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--info); margin-bottom: 6px; letter-spacing: 0.5px;">${escapeHtml(speaker)} Output</div>
+                        <div class="message-body">${contentHtml}</div>
+                    </div>
+                    <div class="message-meta">
+                        <button class="action-btn retry-btn" onclick="triggerRetry(this)">
+                            ${RETRY_ICON_SVG}
+                            Retry
+                        </button>
+                    </div>
+                </div>
+                <div class="system-badge-row">
+                    <div class="system-badge success">
+                        <span>✔</span>
+                        <span>${escapeHtml(speaker)} finished execution.</span>
+                    </div>
+                </div>
+            `;
+        } else if (msg.kind === 'orchestrator') {
+            html += `
+                <div class="message-row ai">
+                    <div class="message-bubble">
+                        <div class="orchestrator-output-header" style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--primary); margin-bottom: 6px; letter-spacing: 0.5px;">Orchestrator -> User</div>
+                        <div class="message-body">${contentHtml}</div>
+                    </div>
+                    <div class="message-meta">
+                        <button class="action-btn retry-btn" onclick="triggerRetry(this)">
+                            ${RETRY_ICON_SVG}
+                            Retry
+                        </button>
+                    </div>
+                </div>
+            `;
+        } else {
+            html += `
+                <div class="system-badge-row">
+                    <div class="system-badge">
+                        <span>${contentHtml}</span>
+                    </div>
+                </div>
+            `;
+        }
+    }
+    return html;
+}
+
+async function selectThread(threadId) {
+    if (!threadId) return;
+    const chatContainer = document.getElementById('chat-container');
+    if (threadId === currentThreadId && chatContainer.children.length > 0) return;
+
+    if (activeController) {
+        const prevController = activeController;
+        activeController = null;
+        prevController.abort();
+    }
+
+    currentThreadId = threadId;
+    chatContainer.innerHTML = '';
+    stopStreamingState();
+    setAgentRunningState(null);
+    updateThreadDropdown();
+
+    try {
+        const res = await fetch(`${BACKEND_BASE}/threads/${encodeURIComponent(threadId)}`);
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (threadId !== currentThreadId) return;
+
+        const messages = Array.isArray(data.messages) ? data.messages : [];
+        chatContainer.innerHTML = renderThreadMessagesHtml(messages);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+        await fetchAndAssignCheckpoints(threadId);
+    } catch (e) {
+        if (threadId !== currentThreadId) return;
+        console.error('Error loading thread messages: ', e);
+        chatContainer.innerHTML = `
+            <div class="system-badge-row">
+                <div class="system-badge" style="background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.2); color: #ef4444;">
+                    <span>✖ Error: Failed to load thread ${escapeHtml(threadId)}.</span>
+                </div>
+            </div>
+        `;
+    }
 }
 
 async function checkBackendConnection() {
@@ -608,6 +796,7 @@ async function runStream(url, fetchOptions, errorMessage) {
         }
         if (requestThreadId === currentThreadId) {
             await fetchAndAssignCheckpoints(requestThreadId);
+            await loadThreads();
         }
     }
 }

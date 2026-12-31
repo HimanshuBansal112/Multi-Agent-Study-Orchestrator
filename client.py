@@ -1389,6 +1389,95 @@ async def chat_endpoint(request: QueryRequest):
     return StreamingResponse(response_generator(), media_type="text/plain")
 
 
+@app.get("/threads")
+async def get_threads():
+    if orchestrator is None:
+        raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
+
+    seen_ids: dict[str, None] = {}
+    for tup in orchestrator.checkpointer.list(None):
+        tid = (tup.config.get("configurable") or {}).get("thread_id")
+        if tid:
+            seen_ids.setdefault(tid, None)
+
+    threads = []
+    for tid in seen_ids:
+        history = list_checkpoints(tid)
+        if not history:
+            continue
+        latest_msgs = history[-1].values.get("messages", [])
+        if not latest_msgs:
+            continue
+        preview = ""
+        for msg in latest_msgs:
+            if isinstance(msg, HumanMessage):
+                preview = get_message_text(msg.content).strip()[:80]
+                break
+        threads.append(
+            {
+                "thread_id": tid,
+                "message_count": len(latest_msgs),
+                "preview": preview,
+            }
+        )
+
+    threads.sort(key=lambda t: t["thread_id"], reverse=True)
+    return {"total": len(threads), "threads": threads}
+
+
+@app.get("/threads/{thread_id}")
+async def get_thread_messages(thread_id: str):
+    if orchestrator is None:
+        raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
+
+    history = list_checkpoints(thread_id)
+    if not history:
+        raise HTTPException(status_code=404, detail="Thread not found")
+
+    latest = history[-1]
+    messages = latest.values.get("messages", [])
+    sub_agents = {"Notes_Agent", "Question_Maker_Agent", "Explainer_Agent"}
+    serialized = []
+
+    for idx, msg in enumerate(messages):
+        speaker = getattr(msg, "name", None)
+        if isinstance(msg, HumanMessage):
+            kind = "human"
+            target = None
+        elif isinstance(msg, AIMessage) and speaker == "Orchestrator":
+            next_msg = messages[idx + 1] if idx + 1 < len(messages) else None
+            next_speaker = getattr(next_msg, "name", None) if next_msg else None
+            if next_speaker in sub_agents:
+                kind = "directive"
+                target = next_speaker
+            elif (
+                idx == len(messages) - 1
+                and latest.values.get("current_worker") in sub_agents
+            ):
+                kind = "directive"
+                target = latest.values.get("current_worker")
+            else:
+                kind = "orchestrator"
+                target = None
+        elif isinstance(msg, AIMessage) and speaker in sub_agents:
+            kind = "agent"
+            target = None
+        else:
+            kind = "system"
+            target = None
+
+        serialized.append(
+            {
+                "kind": kind,
+                "speaker": speaker or ("User" if kind == "human" else "System"),
+                "target": target,
+                "content": get_message_text(msg.content),
+            }
+        )
+
+    return {"thread_id": thread_id, "messages": serialized}
+
+
 @app.get("/checkpoints")
 async def get_checkpoints(thread_id: str, trim: bool = True):
     history = list_checkpoints(thread_id)
