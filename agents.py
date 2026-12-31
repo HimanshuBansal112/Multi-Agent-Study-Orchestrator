@@ -525,9 +525,7 @@ async def init_runtime():
     builder.add_node(
         "Question_Maker_Agent", make_agent_node("questions", "Question_Maker_Agent")
     )
-    builder.add_node(
-        "Explainer_Agent", make_agent_node("explainer", "Explainer_Agent")
-    )
+    builder.add_node("Explainer_Agent", make_agent_node("explainer", "Explainer_Agent"))
     builder.add_node("Retry_Handler", retry_handler)
 
     def routing_edge(state: SuperManagerState):
