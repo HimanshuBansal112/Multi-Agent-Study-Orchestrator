@@ -59,6 +59,16 @@ function handleKeyPress(e) {
     }
 }
 
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 function getMessageText(content) {
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) {
@@ -109,7 +119,7 @@ function renderParsedStream(streamText) {
                 <div class="message-row ai">
                     <div class="message-bubble">
                         <div class="orchestrator-output-header" style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--primary); margin-bottom: 6px; letter-spacing: 0.5px;">Orchestrator -> User</div>
-                        ${contentText.replace(/\n/g, '<br>')}<span class="typing-cursor"></span>
+                        ${escapeHtml(contentText).replace(/\n/g, '<br>')}<span class="typing-cursor"></span>
                     </div>
                     <div class="message-meta">
                         <button class="action-btn retry-btn" onclick="triggerRetry(this)">
@@ -130,13 +140,13 @@ function renderParsedStream(streamText) {
             html += `
                 <div class="directive-row">
                     <div class="directive-header">
-                        <span>Orchestrator ➜ ${target}</span>
+                        <span>Orchestrator ➜ ${escapeHtml(target)}</span>
                         <button class="action-btn retry-btn" onclick="triggerRetry(this)">
                             <svg viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
                             Retry
                         </button>
                     </div>
-                    <div class="directive-content">"${content}"</div>
+                    <div class="directive-content">"${escapeHtml(content)}"</div>
                 </div>
             `;
             continue;
@@ -151,7 +161,7 @@ function renderParsedStream(streamText) {
                 <div class="system-badge-row">
                     <div class="system-badge success">
                         <span>✔</span>
-                        <span>${agent} ran tool: <strong>${tool.replace(/\.\.\./g, '')}</strong></span>
+                        <span>${escapeHtml(agent)} ran tool: <strong>${escapeHtml(tool.replace(/\.\.\./g, ''))}</strong></span>
                     </div>
                 </div>
             `;
@@ -171,7 +181,7 @@ function renderParsedStream(streamText) {
                 <div class="system-badge-row">
                     <div class="system-badge success">
                         <span>✔</span>
-                        <span>${agent} finished execution.</span>
+                        <span>${escapeHtml(agent)} finished execution.</span>
                     </div>
                 </div>
             `;
@@ -194,14 +204,10 @@ function renderParsedStream(streamText) {
                 for (let j = i + 1; j < lines.length; j++) {
                     const l = lines[j];
                     nextIndex = j + 1;
-                    if (l.includes(']')) {
-                        const parts = l.split(']');
-                        thinkingContent += '\n' + parts[0];
+                    if (l.endsWith(']')) {
+                        const piece = l.slice(0, -1);
+                        if (piece) thinkingContent += '\n' + piece;
                         closed = true;
-                        if (parts[1] && parts[1].trim()) {
-                            lines[j] = parts[1];
-                            nextIndex = j;
-                        }
                         break;
                     } else {
                         thinkingContent += '\n' + l;
@@ -211,8 +217,8 @@ function renderParsedStream(streamText) {
             
             html += `
                 <details class="thinking-dropdown">
-                    <summary>${agent} Reasoning Process</summary>
-                    <div class="thinking-content">${thinkingContent}${!closed ? '<span class="typing-cursor"></span>' : ''}</div>
+                    <summary>${escapeHtml(agent)} Reasoning Process</summary>
+                    <div class="thinking-content">${escapeHtml(thinkingContent)}${!closed ? '<span class="typing-cursor"></span>' : ''}</div>
                 </details>
             `;
             
@@ -232,7 +238,7 @@ function renderParsedStream(streamText) {
             html += `
                 <div class="system-badge-row" style="flex-direction: column; align-items: flex-start; gap: 8px; width: 100%;">
                     <div class="system-badge" style="background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.2); color: #ef4444; max-width: 100%; word-break: break-word; padding: 12px 16px; border-radius: 8px; font-size: 13px; line-height: 1.5; text-align: left; display: block; width: 100%;">
-                        <strong>✖ System Error:</strong> ${errDetails.replace(/\n/g, '<br>')}
+                        <strong>✖ System Error:</strong> ${escapeHtml(errDetails).replace(/\n/g, '<br>')}
                     </div>
                     <div class="message-meta" style="margin-left: 0; padding-left: 0;">
                         <button class="action-btn retry-btn" onclick="triggerRetry(this)" style="color: #ef4444;">
@@ -272,8 +278,8 @@ function renderParsedStream(streamText) {
         html += `
             <div class="message-row ai">
                 <div class="message-bubble" style="background: rgba(30, 41, 59, 0.45); border-color: rgba(255, 255, 255, 0.04);">
-                    <div class="agent-output-header" style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--info); margin-bottom: 6px; letter-spacing: 0.5px;">${sender} Output</div>
-                    ${agentContent.replace(/\n/g, '<br>')}<span class="typing-cursor"></span>
+                    <div class="agent-output-header" style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--info); margin-bottom: 6px; letter-spacing: 0.5px;">${escapeHtml(sender)} Output</div>
+                    ${escapeHtml(agentContent).replace(/\n/g, '<br>')}<span class="typing-cursor"></span>
                 </div>
                 <div class="message-meta">
                     <button class="action-btn retry-btn" onclick="triggerRetry(this)">
@@ -316,7 +322,7 @@ async function sendMessage() {
     const humanRowHtml = `
         <div class="message-row human">
             <div class="message-bubble">
-                ${query.replace(/\n/g, '<br>')}
+                ${escapeHtml(query).replace(/\n/g, '<br>')}
             </div>
             ${editBtnHtml}
         </div>
