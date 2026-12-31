@@ -68,6 +68,7 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
         self.is_thinking = False
         self.last_reasoning_index = None
         self.traces: list[dict[str, str]] = []
+        self._pending_tools: dict = {}
 
     async def _emit(self, item: tuple[str, str]) -> None:
         if self.queue is not None:
@@ -201,18 +202,52 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
     async def on_llm_error(self, error, **kwargs) -> None:
         await self._close_thinking()
 
+    def _pop_pending_tool(self, run_id) -> dict[str, str] | None:
+        if run_id is not None:
+            return self._pending_tools.pop(run_id, None)
+        for entry in reversed(self.traces):
+            if entry["kind"] == "tool":
+                return entry
+        return None
+
+    async def _fail_tool(self, run_id) -> None:
+        if run_id is not None and run_id not in self._pending_tools:
+            return
+        entry = self._pop_pending_tool(run_id)
+        if entry is not None:
+            entry["kind"] = "tool_error"
+            tool_name = entry["content"]
+        else:
+            tool_name = "tool"
+        await self._emit(
+            ("status", f"\n[{self.agent_name} tool failed: {tool_name}]\n")
+        )
+
     async def on_tool_start(self, serialized: dict, input_str: str, **kwargs) -> None:
         await self._close_thinking()
         tool_name = serialized.get("name", "tool")
-        self.traces.append({"kind": "tool", "content": tool_name})
+        entry = {"kind": "tool", "content": tool_name}
+        self.traces.append(entry)
+        run_id = kwargs.get("run_id")
+        if run_id is not None:
+            self._pending_tools[run_id] = entry
         await self._emit(
             ("status", f"\n[{self.agent_name} is running tool: {tool_name}...]\n")
         )
 
     async def on_tool_end(self, output: str, **kwargs) -> None:
+        run_id = kwargs.get("run_id")
+        if getattr(output, "status", None) == "error":
+            await self._fail_tool(run_id)
+            return
+        if run_id is not None:
+            self._pending_tools.pop(run_id, None)
         await self._emit(
             ("status", f"\n[{self.agent_name} finished running tool.]\n")
         )
+
+    async def on_tool_error(self, error, **kwargs) -> None:
+        await self._fail_tool(kwargs.get("run_id"))
 
 
 def _parse_orchestrator_json(raw_buf: str, partial: bool) -> dict | None:

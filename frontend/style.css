@@ -291,6 +291,12 @@ body {
     color: var(--success);
 }
 
+.system-badge.error {
+    background: rgba(239, 68, 68, 0.08);
+    border: 1px solid rgba(239, 68, 68, 0.2);
+    color: #ef4444;
+}
+
 .directive-row {
     display: flex;
     flex-direction: column;

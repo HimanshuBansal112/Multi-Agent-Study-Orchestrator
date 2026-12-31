@@ -2,7 +2,7 @@ const BACKEND_BASE = 'http://127.0.0.1:8080';
 const BACKEND_URL = `${BACKEND_BASE}/chat`;
 const AGENT_NAMES = ['Orchestrator', 'Notes_Agent', 'Question_Maker_Agent', 'Explainer_Agent'];
 const BLOCK_SELECTOR = '#chat-container .message-row, #chat-container .directive-row, #chat-container .system-badge-row, #chat-container .thinking-dropdown';
-const BOUNDARY_RE = /^(?:Orchestrator ->|System -> Orchestrator:|\[[A-Za-z0-9_]+ (?:Thinking:|is running tool:|finished running tool\.?|finished processing\.?)|Error occurred during (?:execution|retry):)/i;
+const BOUNDARY_RE = /^(?:Orchestrator ->|System -> Orchestrator:|\[[A-Za-z0-9_]+ (?:Thinking:|is running tool:|tool failed:|finished running tool\.?|finished processing\.?)|Error occurred during (?:execution|retry):)/i;
 const RETRY_ICON_SVG = '<svg viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
 
 let currentThreadId = '';
@@ -201,6 +201,16 @@ function renderThreadMessagesHtml(messages) {
                     <div class="system-badge success">
                         <span>✔</span>
                         <span>${escapeHtml(speaker)} ran tool: <strong>${escapeHtml(msg.content || '')}</strong></span>
+                    </div>
+                </div>
+            `;
+        } else if (msg.kind === 'tool_error') {
+            const speaker = msg.speaker || 'Agent';
+            html += `
+                <div class="system-badge-row">
+                    <div class="system-badge error">
+                        <span>✖</span>
+                        <span>${escapeHtml(speaker)} tool failed: <strong>${escapeHtml(msg.content || '')}</strong></span>
                     </div>
                 </div>
             `;
@@ -476,6 +486,9 @@ function parseStreamBlocks(streamText, isStreaming = true) {
             activeRunningAgent = agent;
             blocks.push({
                 kind: 'badge',
+                toolAgent: agent,
+                toolName: tool,
+                failed: false,
                 sig: `tool\0${agent}\0${tool}`,
                 html: `
                     <div class="system-badge-row">
@@ -486,6 +499,43 @@ function parseStreamBlocks(streamText, isStreaming = true) {
                     </div>
                 `
             });
+            continue;
+        }
+
+        match = trimmedLine.match(/^\[([A-Za-z0-9_]+) tool failed:\s*(.*?)\]/i);
+        if (match) {
+            const agent = match[1];
+            const tool = match[2].trim();
+            activeRunningAgent = agent;
+            const failedHtml = `
+                <div class="system-badge-row">
+                    <div class="system-badge error">
+                        <span>✖</span>
+                        <span>${escapeHtml(agent)} tool failed: <strong>${escapeHtml(tool)}</strong></span>
+                    </div>
+                </div>
+            `;
+            let matched = false;
+            for (let k = blocks.length - 1; k >= 0; k--) {
+                const b = blocks[k];
+                if (b.toolAgent === agent && b.toolName === tool && !b.failed) {
+                    b.failed = true;
+                    b.sig = `tool_err\0${agent}\0${tool}`;
+                    b.html = failedHtml;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                blocks.push({
+                    kind: 'badge',
+                    toolAgent: agent,
+                    toolName: tool,
+                    failed: true,
+                    sig: `tool_err\0${agent}\0${tool}`,
+                    html: failedHtml
+                });
+            }
             continue;
         }
 
