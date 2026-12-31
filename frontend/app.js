@@ -66,7 +66,7 @@ function getMessageText(content) {
         content.forEach(item => {
             if (typeof item === 'string') text += item;
             else if (item && typeof item === 'object') {
-                if (item.type === 'thinking') return;
+                if (item.type === 'thinking' || item.type === 'reasoning') return;
                 if (item.text) text += item.text;
                 else if (item.content) text += item.content;
             }

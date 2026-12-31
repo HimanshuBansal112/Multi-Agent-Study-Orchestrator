@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import subprocess
 import time
@@ -19,7 +20,7 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openrouter import ChatOpenRouter
 from langchain.mcp import MCPAdapter
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -58,32 +59,60 @@ path = os.path.join(top, "DataBase")
 load_dotenv(os.path.join(path, ".env"))
 
 explainer_agent_prompt = """
-1. To answer a study question, follow this workflow:
-   Load_embedding -> Search_material -> Answer.
-2. Never answer from your own knowledge if study material is required.
-3. If notes are unavailable or embeddings cannot be loaded, stop immediately and apologize with the reason.
-4. If the initial search does not return the needed details, run up to 3 additional searches using different phrasing while keeping the key technical terms from the question.
-5. Only tell the user information was not found if none of the searches return relevant details; otherwise answer using what was retrieved.
+Steps:
+1. Load_embedding
+2. Search_material
+3. Answer
+
+Rules:
+- Fail fast: If notes are unavailable or embeddings fail, stop immediately. Apologize and state the reason.
+- Retry search: If the first search lacks needed details, run up to 3 rephrased searches keeping the question's key technical terms. When comparing or defining related terms, also search for the broader concept or any related table.
+- Not found: Say "not found" ONLY if ALL searches return no relevant details. Otherwise, answer from what was retrieved.
+- Combine retrieved facts: You MAY connect facts spread across retrieved bullets, tables, and broader definitions (e.g., applying a general definition to a specific item listed under it).
+- Grounding: If study material is required, use ONLY retrieved notes—never your own knowledge. Do NOT guess or fill in details missing from all retrieved text.
+- Comparisons: When comparing concepts, preserve all distinguishing table/list attributes from the notes.
 """
 
 notes_agent_prompt = """
-1. Include every point from the provided PDFs. Do not omit information.
-2. Organize notes into topics with concise bullet points.
-3. Whenever the PDF provides them, include definitions, advantages, disadvantages, applications, examples, and comparisons.
-4. Do not add information that is not supported by the PDFs.
-5. Before updating notes, read notes to get an overview of current state.
+Start-up (do once before your first Update notes or Insert relative):
+1. Find material
+2. Read material
+3. Read notes (check current state)
+
+After start-up:
+- Call Read material, Update notes, Insert relative, or other needed steps in any order.
+- Do NOT repeat all 3 start-up steps before each edit; only repeat Find material or Read notes when actually needed.
+
+Rules:
+- Include every point from the provided PDFs; omit nothing.
+- Do NOT add anything unsupported by the PDFs.
+- Group by topic with concise bullets.
+- Include definitions, advantages, disadvantages, applications, examples, and comparisons whenever present.
+- Self-contained concepts: State each concept's core defining properties directly in its own bullets—even if that detail also appears in a table or summary elsewhere.
+- Inherited details: When describing a specific variant or sub-concept under a broader one, restate the broader concept's relevant defining properties in that same bullet.
 """
 
 quiz_agent_prompt = """
-1. Read the study notes before generating questions.
-2. Generate questions only from the provided notes.
-3. Do not include question numbers or labels (e.g. Q1, Q-1, Question 1).
-4. Each question title must be a single line and contain only the question itself.
-5. Do not include hints, numbering, explanations, or formatting in the title.
-6. The description may be empty. If used, it may contain multiple lines but must not use Markdown or other formatting.
-7. Check remaining before adding any question to avoid error-ed response.
-8. Add the exact number of questions specified for each category—no more, no less. Skip any category that is not requested or has a count of 0.
-9. Leave a 10-character buffer under any stated limit (e.g., max 90 for a 100-character limit) to avoid errors.
+Steps:
+1. Read the study notes first.
+2. Check `remaining` before adding each question (prevents errors).
+
+Content:
+- Source: Generate questions and correct answers ONLY from the notes. No outside details.
+- Distractors: Must be clearly false, NOT a true fact about another topic.
+
+Title (single line, question only):
+- NO numbers/labels (e.g., Q1, Q-1, Question 1).
+- NO hints, explanations, or formatting.
+
+Description:
+- May be empty or multi-line.
+- NO Markdown or other formatting.
+
+Counts & limits:
+- Add the exact requested count per category—no more, no less.
+- Skip unrequested or 0-count categories.
+- Character limits: Subtract 10 from any stated limit (e.g., max 90 for a 100-char limit) to prevent errors.
 """
 
 sub_agent_prompts = {
@@ -108,6 +137,94 @@ def find_directive(state):
     raise ValueError("No orchestrator directive found.")
 
 
+def _normalize_tool_image_block(block: dict[str, Any]) -> dict[str, Any] | None:
+    btype = block.get("type")
+    if btype == "image_url" and "image_url" in block:
+        return block
+    if btype != "image":
+        return None
+    if url := block.get("url"):
+        return {"type": "image_url", "image_url": {"url": url}}
+    data = block.get("base64") or block.get("data")
+    if data:
+        mime_type = block.get("mime_type") or block.get("mimeType") or "image/png"
+        if isinstance(data, str) and data.startswith("data:"):
+            return {"type": "image_url", "image_url": {"url": data}}
+        return {
+            "type": "image_url",
+            "image_url": {"url": f"data:{mime_type};base64,{data}"},
+        }
+    return None
+
+
+class OpenRouterSubAgentChatModel(ChatOpenRouter):
+    """ChatOpenRouter subclass adapting ToolMessage content for OpenAI/Azure."""
+
+    def _create_message_dicts(
+        self, messages: list[BaseMessage], stop: list[str] | None
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        raw_dicts, params = super()._create_message_dicts(messages, stop)
+        normalized: list[dict[str, Any]] = []
+        pending_images: list[dict[str, Any]] = []
+
+        def flush_images() -> None:
+            if pending_images:
+                normalized.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Images returned by the preceding tool call(s):",
+                            },
+                            *pending_images,
+                        ],
+                    }
+                )
+                pending_images.clear()
+
+        for msg_dict in raw_dicts:
+            if msg_dict.get("role") == "tool" and isinstance(
+                msg_dict.get("content"), list
+            ):
+                text_parts: list[str] = []
+                image_parts: list[dict[str, Any]] = []
+                raw_unknown: list[Any] = []
+                for block in msg_dict["content"]:
+                    if isinstance(block, str):
+                        text_parts.append(block)
+                    elif isinstance(block, dict):
+                        if block.get("type") == "text" and "text" in block:
+                            text_parts.append(str(block["text"]))
+                        elif (img := _normalize_tool_image_block(block)) is not None:
+                            image_parts.append(img)
+                        else:
+                            raw_unknown.append(block)
+                    else:
+                        raw_unknown.append(block)
+
+                if image_parts or not raw_unknown:
+                    for extra in raw_unknown:
+                        text_parts.append(json.dumps(extra, ensure_ascii=False))
+                    if image_parts:
+                        pending_images.extend(image_parts)
+                        text_parts.append(
+                            f"Returned {len(image_parts)} image(s), "
+                            "attached in the following user message."
+                        )
+                    msg_dict = {
+                        **msg_dict,
+                        "content": "\n".join(text_parts),
+                    }
+                normalized.append(msg_dict)
+            else:
+                flush_images()
+                normalized.append(msg_dict)
+
+        flush_images()
+        return normalized, params
+
+
 class SubAgent:
     registry: dict[str, "SubAgent"] = {}
 
@@ -117,7 +234,7 @@ class SubAgent:
         self.MCP_name = MCP_name
         self.MCP_port = MCP_port
 
-    def preprocess_gemini_history(
+    def preprocess_history(
         self, history: list[BaseMessage], query: str, max_context: int
     ) -> list[BaseMessage]:
         cleaned_chat: list[BaseMessage] = []
@@ -132,7 +249,7 @@ class SubAgent:
                     chat_parts = []
                     for item in content:
                         if isinstance(item, dict):
-                            if item.get("type") == "thinking":
+                            if item.get("type") in ("thinking", "reasoning"):
                                 continue
                             chat_parts.append(
                                 item.get("text", "") or item.get("content", "")
@@ -181,29 +298,26 @@ class SubAgent:
             }
         )
         tools = await self.client.list_tools()
-        api_key = os.getenv("GOOGLE_API_KEY")
-
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        provider_config = {
+            "only": ["azure"],
+            "allow_fallbacks": False,
+            "zdr": True,
+            "data_collection": "deny",
+        }
+        llm_kwargs = {
+            "model": "openai/gpt-6-luna",
+            "max_completion_tokens": 128000,
+            "timeout": None,
+            "max_retries": 2,
+            "api_key": api_key,
+            "streaming": True,
+            "openrouter_provider": provider_config,
+            "reasoning": {"effort": "high", "summary": "auto"},
+        }
         if is_test:
-            self.llm = ChatGoogleGenerativeAI(
-                model="gemini-3.5-flash-lite",
-                temperature=0,
-                top_k=1,
-                max_tokens=16384 * 8,
-                timeout=None,
-                max_retries=2,
-                google_api_key=api_key,
-                streaming=True,
-            )
-        else:
-            self.llm = ChatGoogleGenerativeAI(
-                model="gemini-3.5-flash-lite",
-                temperature=0,
-                max_tokens=16384 * 8,
-                timeout=None,
-                max_retries=2,
-                google_api_key=api_key,
-                streaming=True,
-            )
+            llm_kwargs["seed"] = 42
+        self.llm = OpenRouterSubAgentChatModel(**llm_kwargs)
 
         self.agent = create_agent(
             self.llm, tools, system_prompt=sub_agent_prompts[self.name]
@@ -225,7 +339,7 @@ class SubAgent:
                     candidates = []
                     for item in content:
                         if isinstance(item, dict):
-                            if item.get("type") == "thinking":
+                            if item.get("type") in ("thinking", "reasoning"):
                                 continue
                             if "text" in item:
                                 candidates.append(item["text"])
@@ -243,7 +357,7 @@ class SubAgent:
         self, query, history: list[BaseMessage], callbacks=None, max_context: int = 5
     ):
         query = "[AI] " + query
-        working_history = self.preprocess_gemini_history(history, query, max_context)
+        working_history = self.preprocess_history(history, query, max_context)
         response = await self.agent.ainvoke(
             {"messages": working_history}, config={"callbacks": callbacks}
         )
@@ -322,6 +436,8 @@ def extract_token_text(token) -> str:
             return str(token["content"])
         elif "thinking" in token:
             return f"\n[Thinking: {token['thinking']}]\n"
+        elif "reasoning" in token:
+            return f"\n[Thinking: {token['reasoning']}]\n"
         return ""
     elif isinstance(token, list):
         parts = []
@@ -335,6 +451,8 @@ def extract_token_text(token) -> str:
                     parts.append(str(item["content"]))
                 elif "thinking" in item:
                     parts.append(f"\n[Thinking: {item['thinking']}]\n")
+                elif "reasoning" in item:
+                    parts.append(f"\n[Thinking: {item['reasoning']}]\n")
         return "".join(parts)
     else:
         return str(token)
@@ -347,7 +465,7 @@ def get_message_text(content) -> str:
         candidates = []
         for item in content:
             if isinstance(item, dict):
-                if item.get("type") == "thinking":
+                if item.get("type") in ("thinking", "reasoning"):
                     continue
                 if "text" in item:
                     candidates.append(item["text"])
@@ -365,18 +483,70 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
         self.queue = queue
         self.agent_name = agent_name
         self.is_thinking = False
+        self.last_reasoning_index = None
+
+    async def _close_thinking(self, trailing_text: str = "") -> None:
+        if self.is_thinking:
+            self.is_thinking = False
+            self.last_reasoning_index = None
+            await self.queue.put(("token", f"]\n{trailing_text}"))
+        elif trailing_text:
+            await self.queue.put(("token", trailing_text))
 
     async def on_llm_new_token(self, token, **kwargs) -> None:
         has_thinking = False
+        has_encrypted_only = False
+        has_tool_call_chunk = False
+        reasoning_index = None
         text_content = ""
         thinking_content = ""
+
+        chunk = kwargs.get("chunk")
+        if chunk is not None and hasattr(chunk, "message"):
+            message = chunk.message
+            has_tool_call_chunk = bool(getattr(message, "tool_call_chunks", None))
+            additional_kwargs = getattr(message, "additional_kwargs", None) or {}
+            reasoning_details = additional_kwargs.get("reasoning_details")
+
+            if isinstance(reasoning_details, list):
+                for detail in reasoning_details:
+                    if not isinstance(detail, dict):
+                        continue
+                    if detail.get("index") is not None:
+                        reasoning_index = detail["index"]
+                    if detail.get("type") == "reasoning.encrypted":
+                        has_encrypted_only = True
+
+            if reasoning_chunk := additional_kwargs.get("reasoning_content"):
+                has_thinking = True
+                has_encrypted_only = False
+                thinking_content += str(reasoning_chunk)
+            elif isinstance(reasoning_details, list):
+                for detail in reasoning_details:
+                    if not isinstance(detail, dict):
+                        continue
+                    if detail.get("type") == "reasoning.summary" and detail.get(
+                        "summary"
+                    ):
+                        has_thinking = True
+                        has_encrypted_only = False
+                        thinking_content += str(detail["summary"])
+                    elif detail.get("type") == "reasoning.text" and detail.get("text"):
+                        has_thinking = True
+                        has_encrypted_only = False
+                        thinking_content += str(detail["text"])
 
         if isinstance(token, str):
             text_content = token
         elif isinstance(token, dict):
             if "thinking" in token:
                 has_thinking = True
-                thinking_content = str(token["thinking"])
+                has_encrypted_only = False
+                thinking_content += str(token["thinking"])
+            elif "reasoning" in token:
+                has_thinking = True
+                has_encrypted_only = False
+                thinking_content += str(token["reasoning"])
             elif "text" in token:
                 text_content = str(token["text"])
             elif "content" in token:
@@ -388,7 +558,12 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
                 elif isinstance(item, dict):
                     if "thinking" in item:
                         has_thinking = True
+                        has_encrypted_only = False
                         thinking_content += str(item["thinking"])
+                    elif "reasoning" in item:
+                        has_thinking = True
+                        has_encrypted_only = False
+                        thinking_content += str(item["reasoning"])
                     elif "text" in item:
                         text_content += str(item["text"])
                     elif "content" in item:
@@ -397,30 +572,36 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
         if has_thinking:
             if not self.is_thinking:
                 self.is_thinking = True
+                self.last_reasoning_index = reasoning_index
                 await self.queue.put(
                     ("token", f"\n[{self.agent_name} Thinking: {thinking_content}")
                 )
             else:
+                if (
+                    reasoning_index is not None
+                    and self.last_reasoning_index is not None
+                    and reasoning_index != self.last_reasoning_index
+                ):
+                    thinking_content = f"\n\n{thinking_content}"
+                if reasoning_index is not None:
+                    self.last_reasoning_index = reasoning_index
                 await self.queue.put(("token", thinking_content))
-        else:
-            if self.is_thinking:
-                self.is_thinking = False
-                await self.queue.put(("token", f"]\n{text_content}"))
-            else:
-                if text_content:
-                    await self.queue.put(("token", text_content))
+            if text_content:
+                await self._close_thinking(text_content)
+        elif has_encrypted_only and not text_content and not has_tool_call_chunk:
+            # Keep an open thinking dropdown intact across opaque encrypted reasoning chunks.
+            return
+        elif text_content or has_tool_call_chunk:
+            await self._close_thinking(text_content)
 
     async def on_llm_end(self, response, **kwargs) -> None:
-        if self.is_thinking:
-            self.is_thinking = False
-            await self.queue.put(("token", "]\n"))
+        await self._close_thinking()
 
     async def on_llm_error(self, error, **kwargs) -> None:
-        if self.is_thinking:
-            self.is_thinking = False
-            await self.queue.put(("token", "]\n"))
+        await self._close_thinking()
 
     async def on_tool_start(self, serialized: dict, input_str: str, **kwargs) -> None:
+        await self._close_thinking()
         tool_name = serialized.get("name", "tool")
         await self.queue.put(
             ("status", f"\n[{self.agent_name} is running tool: {tool_name}...]\n")

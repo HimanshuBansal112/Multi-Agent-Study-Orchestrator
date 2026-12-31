@@ -56,14 +56,17 @@ uv venv
 
 ```powershell
 uv pip install -r requirements.txt
+uv pip install --link-mode=copy --reinstall-package llama-index-core -r requirements.txt
 ```
+
+> **Note:** The second command copies `llama-index-core` instead of hardlinking it from `uv`'s cache, avoiding NLTK `3.10.3+`'s `pathsec.open` hardlink error (`st_nlink=2`) when **Explainer_Agent** loads its bundled stopwords cache.
 
 ## Execution
 
 ### 1. Place the Study Material and keys
 
 - Rename your study material PDF to `input.pdf` and place it in `DataBase/lecture notes/` (creating the folder if it does not exist, or replacing any existing placeholder file).
-- Copy `DataBase/.env.example` to `DataBase/.env`, then open it in a text editor and add your API keys to the `GOOGLE_API_KEY` and `OPENROUTER_API_KEY` fields. Save the file before proceeding.
+- Copy `DataBase/.env.example` to `DataBase/.env`, then open it in a text editor and add your API key to the `OPENROUTER_API_KEY` field. Save the file before proceeding.
 
 ### 2. Run the Backend Server
 
