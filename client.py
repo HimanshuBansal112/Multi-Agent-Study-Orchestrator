@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -8,19 +9,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel
 
 from agents import init_runtime
-from config import MCP_PORTS
+from config import MCP_PORTS, path
 from mcp_servers import _is_port_open, start, stop, wait_for_mcp_ports
 from streaming import get_message_text
 
 orchestrator = None
 
 
-def list_checkpoints(thread_id: str):
+async def list_checkpoints(thread_id: str):
     config = {"configurable": {"thread_id": thread_id}}
-    history = list(orchestrator.get_state_history(config))
+    history = [snap async for snap in orchestrator.aget_state_history(config)]
     history.reverse()
     return history
 
@@ -40,16 +42,24 @@ async def lifespan(app: FastAPI):
         await wait_for_mcp_ports(MCP_PORTS, timeout=60.0)
         print("MCP Servers Started")
 
-        global orchestrator
-        orchestrator = await init_runtime()
+        os.makedirs(path, exist_ok=True)
+        db_path = os.path.join(path, "chats.sqlite")
+        async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+            await checkpointer.setup()
 
-        with open("agent_orchestrator.log", "a", encoding="utf-8") as file:
-            file.write(
-                f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Session Started \n"
-            )
+            global orchestrator
+            orchestrator = await init_runtime(checkpointer)
 
-        print("Agent Started\n")
-        yield
+            with open("agent_orchestrator.log", "a", encoding="utf-8") as file:
+                file.write(
+                    f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Session Started \n"
+                )
+
+            print("Agent Started\n")
+            try:
+                yield
+            finally:
+                orchestrator = None
     finally:
         print("Stopping MCP Servers")
         stop(8)
@@ -187,14 +197,14 @@ async def get_threads():
         raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
 
     seen_ids: dict[str, None] = {}
-    for tup in orchestrator.checkpointer.list(None):
+    async for tup in orchestrator.checkpointer.alist(None):
         tid = (tup.config.get("configurable") or {}).get("thread_id")
         if tid:
             seen_ids.setdefault(tid, None)
 
     threads = []
     for tid in seen_ids:
-        history = list_checkpoints(tid)
+        history = await list_checkpoints(tid)
         if not history:
             continue
         latest_msgs = history[-1].values.get("messages", [])
@@ -222,12 +232,13 @@ async def get_thread_messages(thread_id: str):
     if orchestrator is None:
         raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
 
-    history = list_checkpoints(thread_id)
+    history = await list_checkpoints(thread_id)
     if not history:
         raise HTTPException(status_code=404, detail="Thread not found")
 
     latest = history[-1]
     messages = latest.values.get("messages", [])
+    agent_traces = latest.values.get("agent_traces", {}) or {}
     sub_agents = {"Notes_Agent", "Question_Maker_Agent", "Explainer_Agent"}
     serialized = []
 
@@ -254,6 +265,16 @@ async def get_thread_messages(thread_id: str):
         elif isinstance(msg, AIMessage) and speaker in sub_agents:
             kind = "agent"
             target = None
+            msg_id = getattr(msg, "id", None)
+            for trace in agent_traces.get(msg_id, []) if msg_id else ():
+                serialized.append(
+                    {
+                        "kind": trace["kind"],
+                        "speaker": speaker,
+                        "target": None,
+                        "content": trace["content"],
+                    }
+                )
         else:
             kind = "system"
             target = None
@@ -272,7 +293,10 @@ async def get_thread_messages(thread_id: str):
 
 @app.get("/checkpoints")
 async def get_checkpoints(thread_id: str, trim: bool = True):
-    history = list_checkpoints(thread_id)
+    if orchestrator is None:
+        raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
+
+    history = await list_checkpoints(thread_id)
     checkpoints = []
 
     for i, snap in enumerate(history):
@@ -304,13 +328,13 @@ async def retry_endpoint(thread_id: str, idx: int, continue_chat: bool = True):
     if orchestrator is None:
         raise HTTPException(status_code=503, detail="Orchestrator not initialized yet")
 
-    history = list_checkpoints(thread_id)
+    history = await list_checkpoints(thread_id)
     if idx < 0 or idx >= len(history):
         raise HTTPException(400, "Invalid index")
 
     target = history[idx]
 
-    fork_config = orchestrator.update_state(target.config, values={})
+    fork_config = await orchestrator.aupdate_state(target.config, values={})
 
     if not continue_chat:
         return {

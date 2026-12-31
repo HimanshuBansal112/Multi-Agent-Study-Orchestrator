@@ -186,6 +186,24 @@ function renderThreadMessagesHtml(messages) {
                     </div>
                 </div>
             `;
+        } else if (msg.kind === 'thinking') {
+            const speaker = msg.speaker || 'Agent';
+            html += `
+                <details class="thinking-dropdown">
+                    <summary>${escapeHtml(speaker)} Reasoning Process</summary>
+                    <div class="thinking-content">${escapeHtml(msg.content || '')}</div>
+                </details>
+            `;
+        } else if (msg.kind === 'tool') {
+            const speaker = msg.speaker || 'Agent';
+            html += `
+                <div class="system-badge-row">
+                    <div class="system-badge success">
+                        <span>✔</span>
+                        <span>${escapeHtml(speaker)} ran tool: <strong>${escapeHtml(msg.content || '')}</strong></span>
+                    </div>
+                </div>
+            `;
         } else {
             html += `
                 <div class="system-badge-row">

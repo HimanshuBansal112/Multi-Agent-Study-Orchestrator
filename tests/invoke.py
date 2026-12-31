@@ -414,6 +414,11 @@ def run_test(test_case):
         else:
             os.makedirs(database_path, exist_ok=True)
 
+        for db_file in ("chats.sqlite", "chats.sqlite-wal", "chats.sqlite-shm"):
+            db_file_path = os.path.join(database_path, db_file)
+            if os.path.isfile(db_file_path):
+                os.remove(db_file_path)
+
         shutil.copy2(backup_database_env_path, database_path)
         execute_and_verify(test_case)
         result = f"Test Case {test_case['id']} passed"

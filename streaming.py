@@ -67,14 +67,25 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
         self.agent_name = agent_name
         self.is_thinking = False
         self.last_reasoning_index = None
+        self.traces: list[dict[str, str]] = []
+
+    async def _emit(self, item: tuple[str, str]) -> None:
+        if self.queue is not None:
+            await self.queue.put(item)
 
     async def _close_thinking(self, trailing_text: str = "") -> None:
         if self.is_thinking:
             self.is_thinking = False
             self.last_reasoning_index = None
-            await self.queue.put(("token", f"]\n{trailing_text}"))
+            if (
+                self.traces
+                and self.traces[-1]["kind"] == "thinking"
+                and not self.traces[-1]["content"].strip()
+            ):
+                self.traces.pop()
+            await self._emit(("token", f"]\n{trailing_text}"))
         elif trailing_text:
-            await self.queue.put(("token", trailing_text))
+            await self._emit(("token", trailing_text))
 
     async def on_llm_new_token(self, token, **kwargs) -> None:
         has_thinking = False
@@ -156,7 +167,8 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
             if not self.is_thinking:
                 self.is_thinking = True
                 self.last_reasoning_index = reasoning_index
-                await self.queue.put(
+                self.traces.append({"kind": "thinking", "content": thinking_content})
+                await self._emit(
                     ("token", f"\n[{self.agent_name} Thinking: {thinking_content}")
                 )
             else:
@@ -168,7 +180,13 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
                     thinking_content = f"\n\n{thinking_content}"
                 if reasoning_index is not None:
                     self.last_reasoning_index = reasoning_index
-                await self.queue.put(("token", thinking_content))
+                if self.traces and self.traces[-1]["kind"] == "thinking":
+                    self.traces[-1]["content"] += thinking_content
+                else:
+                    self.traces.append(
+                        {"kind": "thinking", "content": thinking_content}
+                    )
+                await self._emit(("token", thinking_content))
             if text_content:
                 await self._close_thinking(text_content)
         elif has_encrypted_only and not text_content and not has_tool_call_chunk:
@@ -186,12 +204,13 @@ class StreamingCallbackHandler(AsyncCallbackHandler):
     async def on_tool_start(self, serialized: dict, input_str: str, **kwargs) -> None:
         await self._close_thinking()
         tool_name = serialized.get("name", "tool")
-        await self.queue.put(
+        self.traces.append({"kind": "tool", "content": tool_name})
+        await self._emit(
             ("status", f"\n[{self.agent_name} is running tool: {tool_name}...]\n")
         )
 
     async def on_tool_end(self, output: str, **kwargs) -> None:
-        await self.queue.put(
+        await self._emit(
             ("status", f"\n[{self.agent_name} finished running tool.]\n")
         )
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal, Sequence
 
@@ -15,7 +16,6 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_openrouter import ChatOpenRouter
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from openai import OpenAI
@@ -298,6 +298,7 @@ class SuperManagerState(TypedDict):
     messages: Annotated[Sequence[BaseMessage], add_messages]
     current_worker: str
     sub_histories: Annotated[dict[str, list[BaseMessage]], merge_sub_histories]
+    agent_traces: Annotated[dict[str, list[dict[str, str]]], merge_sub_histories]
 
 
 class RoutingDirective(BaseModel):
@@ -319,18 +320,22 @@ def make_agent_node(agent_key: str, node_name: str):
         agent = SubAgent.registry[agent_key]
 
         queue = config["configurable"].get("token_queue") if config else None
-        callbacks = [StreamingCallbackHandler(queue, node_name)] if queue else []
+        handler = StreamingCallbackHandler(queue, node_name)
 
         history = state.get("sub_histories", {}).get(agent_key, [])
         response_text, updated_history = await agent.query(
-            directive, history, callbacks=callbacks
+            directive, history, callbacks=[handler]
         )
 
-        return {
-            "messages": [AIMessage(content=response_text, name=node_name)],
+        ai_msg = AIMessage(id=str(uuid.uuid4()), content=response_text, name=node_name)
+        update = {
+            "messages": [ai_msg],
             "current_worker": node_name,
             "sub_histories": {agent_key: updated_history},
         }
+        if handler.traces:
+            update["agent_traces"] = {ai_msg.id: handler.traces}
+        return update
 
     return node
 
@@ -497,7 +502,7 @@ def retry_handler(state):
     }
 
 
-async def init_runtime():
+async def init_runtime(checkpointer):
     global notes, questions, explainer, raw_llm, structured_manager
     print("Starting Agents")
     notes = SubAgent("notes", "MCP_Notes", "8000")
@@ -525,7 +530,9 @@ async def init_runtime():
     builder.add_node(
         "Question_Maker_Agent", make_agent_node("questions", "Question_Maker_Agent")
     )
-    builder.add_node("Explainer_Agent", make_agent_node("explainer", "Explainer_Agent"))
+    builder.add_node(
+        "Explainer_Agent", make_agent_node("explainer", "Explainer_Agent")
+    )
     builder.add_node("Retry_Handler", retry_handler)
 
     def routing_edge(state: SuperManagerState):
@@ -568,4 +575,4 @@ async def init_runtime():
     builder.add_edge(START, "Trim_Sub_Histories")
     builder.add_edge("Trim_Sub_Histories", "Orchestrator_Manager")
 
-    return builder.compile(checkpointer=MemorySaver())
+    return builder.compile(checkpointer=checkpointer)
