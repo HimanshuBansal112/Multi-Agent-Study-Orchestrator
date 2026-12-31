@@ -194,10 +194,13 @@ function parseStreamBlocks(streamText, isStreaming = true) {
             let content = rawRest;
             activeRunningAgent = target;
 
+            let closed = true;
             if (rawRest.startsWith('"')) {
                 if (rawRest.length >= 2 && rawRest.endsWith('"') && !hasLaterQuoteAfter(i + 1)) {
                     content = rawRest.slice(1, -1);
+                    closed = true;
                 } else {
+                    closed = false;
                     const parts = [rawRest.slice(1)];
                     let nextI = i + 1;
                     for (let j = i + 1; j < lines.length; j++) {
@@ -207,6 +210,7 @@ function parseStreamBlocks(streamText, isStreaming = true) {
                         const trimmedEnd = l.trimEnd();
                         if (trimmedEnd.endsWith('"') && !hasLaterQuoteAfter(j + 1)) {
                             parts.push(trimmedEnd.slice(0, -1));
+                            closed = true;
                             break;
                         }
                         parts.push(l);
@@ -216,12 +220,15 @@ function parseStreamBlocks(streamText, isStreaming = true) {
                 }
             }
 
-            const bodyHtml = `"${escapeHtml(content).replace(/\n/g, '<br>')}"`;
+            const showCursor = isStreaming && !closed;
+            const bodyHtml = showCursor
+                ? `"${escapeHtml(content).replace(/\n/g, '<br>')}<span class="typing-cursor"></span>`
+                : `"${escapeHtml(content).replace(/\n/g, '<br>')}"`;
             blocks.push({
                 kind: 'directive',
                 target,
                 bodyHtml,
-                sig: `dir\0${target}\0${content}`,
+                sig: `dir\0${target}\0${closed ? 1 : 0}\0${showCursor ? 1 : 0}\0${content}`,
                 html: `
                     <div class="directive-row">
                         <div class="directive-header">

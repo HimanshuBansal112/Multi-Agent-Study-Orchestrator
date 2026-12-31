@@ -10,6 +10,7 @@ import re
 import signal
 
 import instructor
+import jiter
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.callbacks import AsyncCallbackHandler
@@ -661,7 +662,164 @@ async def explainer_worker_node(state: SuperManagerState, config=None):
     }
 
 
-async def orchestrator_manager_node(state: SuperManagerState):
+VALID_ORCHESTRATOR_ACTIONS = {
+    "Notes_Agent",
+    "Question_Maker_Agent",
+    "Explainer_Agent",
+    "FINAL_RESPONSE",
+}
+
+ORCHESTRATOR_STREAM_SCHEMA_INSTRUCTION = (
+    "\n\nRespond with ONLY a single JSON object (no prose, no markdown fences, "
+    "no extra text) with keys in this exact order:\n"
+    '1. "next_action": one of "Notes_Agent", "Question_Maker_Agent", '
+    '"Explainer_Agent", "FINAL_RESPONSE"\n'
+    '2. "response_content": string\n'
+)
+
+
+def _parse_orchestrator_json(raw_buf: str, partial: bool) -> dict | None:
+    start = raw_buf.find("{")
+    if start == -1:
+        return None
+    candidate = raw_buf[start:]
+    mode = "trailing-strings" if partial else False
+    try:
+        parsed = jiter.from_json(candidate.encode("utf-8"), partial_mode=mode)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        stripped = re.sub(r"\s*`{1,3}\s*$", "", candidate)
+        if stripped != candidate:
+            try:
+                parsed = jiter.from_json(stripped.encode("utf-8"), partial_mode=mode)
+                return parsed if isinstance(parsed, dict) else None
+            except ValueError:
+                pass
+        end = candidate.rfind("}")
+        if end != -1:
+            try:
+                parsed = jiter.from_json(
+                    candidate[: end + 1].encode("utf-8"), partial_mode=False
+                )
+                return parsed if isinstance(parsed, dict) else None
+            except ValueError:
+                pass
+        return None
+
+
+def _stream_orchestrator_directive(formatted_messages, queue, loop):
+    def emit(text: str) -> None:
+        if not text:
+            return
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(queue.put_nowait, ("token", text))
+        except RuntimeError:
+            pass
+
+    stream_messages = [dict(m) for m in formatted_messages]
+    if stream_messages and stream_messages[0].get("role") == "system":
+        stream_messages[0]["content"] = (
+            stream_messages[0]["content"] + ORCHESTRATOR_STREAM_SCHEMA_INSTRUCTION
+        )
+
+    emitted_header = False
+    emitted_action = None
+    emitted_text = ""
+    stream_diverged = False
+    raw_parts: list[str] = []
+
+    try:
+        stream = raw_llm.chat.completions.create(
+            model="deepseek/deepseek-v4.1-flash-1214",
+            messages=stream_messages,
+            max_tokens=16384 * 4,
+            temperature=0,
+            stream=True,
+        )
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta_text = getattr(chunk.choices[0].delta, "content", None)
+            if not delta_text:
+                continue
+
+            raw_parts.append(delta_text)
+            parsed = _parse_orchestrator_json("".join(raw_parts), partial=True)
+            if not parsed:
+                continue
+
+            action = parsed.get("next_action")
+            raw_content = parsed.get("response_content")
+            content = raw_content if isinstance(raw_content, str) else ""
+
+            if not emitted_header:
+                if action in VALID_ORCHESTRATOR_ACTIONS:
+                    emitted_header = True
+                    emitted_action = action
+                    if action == "FINAL_RESPONSE":
+                        emit("\nOrchestrator -> You: ")
+                    else:
+                        emit(f'\nOrchestrator -> {action}: "')
+                else:
+                    continue
+
+            if not stream_diverged:
+                if isinstance(action, str) and action in VALID_ORCHESTRATOR_ACTIONS and action != emitted_action:
+                    stream_diverged = True
+                    continue
+                if content.startswith(emitted_text):
+                    delta = content[len(emitted_text):]
+                    if delta:
+                        emit(delta)
+                        emitted_text = content
+                else:
+                    stream_diverged = True
+    except Exception as exc:
+        if not emitted_header:
+            print(f"[Orchestrator stream fallback] {exc}", flush=True)
+            return None, False
+        raise
+
+    final_parsed = _parse_orchestrator_json("".join(raw_parts), partial=False)
+    if not final_parsed:
+        if not emitted_header:
+            print("[Orchestrator stream fallback] Invalid or empty JSON", flush=True)
+            return None, False
+        raise ValueError("Incomplete streamed JSON from orchestrator")
+
+    final_action = final_parsed.get("next_action")
+    final_content = final_parsed.get("response_content")
+    if final_action not in VALID_ORCHESTRATOR_ACTIONS or not isinstance(
+        final_content, str
+    ):
+        if not emitted_header:
+            print("[Orchestrator stream fallback] Missing RoutingDirective fields", flush=True)
+            return None, False
+        raise ValueError("Incomplete streamed RoutingDirective from orchestrator")
+
+    evaluation = RoutingDirective(
+        next_action=final_action,
+        response_content=final_content,
+    )
+
+    if (
+        emitted_header
+        and emitted_action == final_action
+        and final_content.startswith(emitted_text)
+    ):
+        remaining = final_content[len(emitted_text):]
+        if remaining:
+            emit(remaining)
+        emit("\n" if final_action == "FINAL_RESPONSE" else '"\n')
+        return evaluation, True
+
+    if emitted_header:
+        emit("\n" if emitted_action == "FINAL_RESPONSE" else '"\n')
+    return evaluation, False
+
+
+async def orchestrator_manager_node(state: SuperManagerState, config=None):
     system_prompt = """
 You are the Orchestrator Agent.
 
@@ -791,6 +949,12 @@ Rules:
             formatted_messages.append({"role": "system", "content": msg.content})
 
     evaluation = None
+    configurable = config["configurable"] if config and "configurable" in config else {}
+    queue = configurable.get("token_queue")
+    stream_state = configurable.get("orchestrator_stream_state")
+    if isinstance(stream_state, dict):
+        stream_state["orchestrator_streamed"] = False
+
     if is_test:
         evaluation = await asyncio.to_thread(
             structured_manager.chat.completions.create,
@@ -809,14 +973,24 @@ Rules:
             },
         )
     else:
-        evaluation = await asyncio.to_thread(
-            structured_manager.chat.completions.create,
-            model="deepseek/deepseek-v4.1-flash-1214",
-            response_model=RoutingDirective,
-            messages=formatted_messages,
-            max_tokens=16384 * 4,
-            temperature=0,
-        )
+        streamed = False
+        if queue is not None:
+            loop = asyncio.get_running_loop()
+            evaluation, streamed = await asyncio.to_thread(
+                _stream_orchestrator_directive, formatted_messages, queue, loop
+            )
+            if isinstance(stream_state, dict):
+                stream_state["orchestrator_streamed"] = streamed
+
+        if evaluation is None:
+            evaluation = await asyncio.to_thread(
+                structured_manager.chat.completions.create,
+                model="deepseek/deepseek-v4.1-flash-1214",
+                response_model=RoutingDirective,
+                messages=formatted_messages,
+                max_tokens=16384 * 4,
+                temperature=0,
+            )
 
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -983,6 +1157,7 @@ MCP_PORTS = [8000, 8001, 8002]
 notes = None
 questions = None
 explainer = None
+raw_llm = None
 structured_manager = None
 orchestrator = None
 
@@ -1002,7 +1177,7 @@ async def lifespan(app: FastAPI):
         await wait_for_mcp_ports(MCP_PORTS, timeout=60.0)
         print("MCP Servers Started")
 
-        global notes, questions, explainer, structured_manager, orchestrator
+        global notes, questions, explainer, raw_llm, structured_manager, orchestrator
         print("Starting Agents")
         notes = SubAgent("notes", "MCP_Notes", "8000")
         await notes.create()
@@ -1018,6 +1193,7 @@ async def lifespan(app: FastAPI):
             api_key=os.getenv("OPENROUTER_API_KEY"),
         )
 
+        raw_llm = llm
         structured_manager = instructor.from_openai(llm, mode=instructor.Mode.MD_JSON)
 
         builder = StateGraph(SuperManagerState)
@@ -1120,10 +1296,12 @@ async def chat_endpoint(request: QueryRequest):
         thread_id = f"session_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
     queue = asyncio.Queue()
+    stream_state = {"orchestrator_streamed": False}
     config = {
         "configurable": {
             "thread_id": thread_id,
             "token_queue": queue,
+            "orchestrator_stream_state": stream_state,
         }
     }
 
@@ -1170,7 +1348,9 @@ async def chat_endpoint(request: QueryRequest):
                             )
 
                             if node == "Orchestrator_Manager":
-                                if state.get("current_worker") == "FINISH":
+                                if stream_state.get("orchestrator_streamed"):
+                                    stream_state["orchestrator_streamed"] = False
+                                elif state.get("current_worker") == "FINISH":
                                     msg_text = get_message_text(latest_msg.content)
                                     print(f"\nOrchestrator -> You: {msg_text}")
                                     yield f"\nOrchestrator -> You: {msg_text}\n"
@@ -1260,15 +1440,22 @@ async def retry_endpoint(thread_id: str, idx: int, continue_chat: bool = True):
         }
 
     queue = asyncio.Queue()
+    stream_state = {"orchestrator_streamed": False}
     run_config = {
         **fork_config,
-        "configurable": {**fork_config["configurable"], "token_queue": queue},
+        "configurable": {
+            **fork_config["configurable"],
+            "token_queue": queue,
+            "orchestrator_stream_state": stream_state,
+        },
     }
 
     async def run_orchestrator():
         try:
             async for event in orchestrator.astream(None, run_config):
                 await queue.put(("graph_event", event))
+        except Exception as e:
+            await queue.put(("error", str(e)))
         finally:
             await queue.put(("done", None))
 
@@ -1303,7 +1490,9 @@ async def retry_endpoint(thread_id: str, idx: int, continue_chat: bool = True):
                         )
 
                         if node == "Orchestrator_Manager":
-                            if state.get("current_worker") == "FINISH":
+                            if stream_state.get("orchestrator_streamed"):
+                                stream_state["orchestrator_streamed"] = False
+                            elif state.get("current_worker") == "FINISH":
                                 msg_text = get_message_text(latest_msg.content)
                                 print(f"\nOrchestrator -> You: {msg_text}")
                                 yield f"\nOrchestrator -> You: {msg_text}\n"
