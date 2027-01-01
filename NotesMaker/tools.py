@@ -148,13 +148,16 @@ def Find_materials() -> str:
 @log_tool_call
 def Reads_materials(file_path: str) -> CallToolResult:
     dpi = 150
-    file_path = file_path.replace("/", "\\")
-    while "\\\\" in file_path:
-        file_path = file_path.replace("\\\\", "\\")
-    if file_path.startswith(pdf_path):
+    pdf_dir = os.path.realpath(pdf_path)
+    file_path = os.path.realpath(file_path.replace("\\", os.sep))
+    if (
+        os.path.dirname(file_path) == pdf_dir
+        and os.path.isfile(file_path)
+        and file_path.lower().endswith(".pdf")
+    ):
         imgs = pdf_to_img(file_path, dpi)
         tool_contents = [
-            ImageContent(type="image", data=img, mimeType="image/png") for img in imgs
+            ImageContent(type="image", data=img, mime_type="image/png") for img in imgs
         ]
         return CallToolResult(content=tool_contents)
     else:
@@ -186,11 +189,11 @@ def Update_notes(content: str) -> str:
         soup = BeautifulSoup(f, "html.parser")
 
     if soup.body:
-        html_text = content.replace("\\n", "\n").strip()
+        html_text = content.strip()
         wrapper = BeautifulSoup(
             f"<div class='added-section'>{html_text}</div>", "html.parser"
         )
-        soup.body.append(wrapper)
+        soup.body.append(wrapper.div)
 
     with open(notes_path, "w", encoding="utf-8") as f:
         f.write(str(soup))
@@ -271,6 +274,8 @@ def insert_relative_to_content(
 ) -> str:
     def normalize(text: str) -> str:
         return re.sub(r"\s+", " ", text).strip()
+    def norm_html(s: str) -> str:
+        return re.sub(r"\s*(<|>)\s*", r"\1", normalize(s))
 
     try:
         if not snippet.strip():
@@ -297,7 +302,7 @@ def insert_relative_to_content(
             )
 
             for element in candidates:
-                if element.decode() == snippet_element.decode():
+                if norm_html(element.decode()) == norm_html(snippet_element.decode()):
                     target = element
                     break
 
@@ -307,17 +312,18 @@ def insert_relative_to_content(
             new_content = BeautifulSoup(new_html, "html.parser")
             remove_whitespace_nodes(new_content)
 
+            contents = list(new_content.contents)
             if position == "before":
-                for child in reversed(new_content.contents):
+                for child in contents:
                     target.insert_before(child)
             elif position == "after":
-                for child in new_content.contents:
+                for child in reversed(contents):
                     target.insert_after(child)
             elif position == "replace":
-                if len(new_content.contents) == 1:
-                    target.replace_with(new_content.contents[0])
+                if len(contents) == 1:
+                    target.replace_with(contents[0])
                 else:
-                    for child in reversed(new_content.contents):
+                    for child in reversed(contents):
                         target.insert_after(child)
                     target.decompose()
             else:
@@ -327,7 +333,7 @@ def insert_relative_to_content(
                 f.write(soup.prettify())
 
         else:
-            snippet_text = normalize(snippet_soup.get_text())
+            snippet_text = snippet.strip()
             if not snippet_text:
                 return "Error: snippet text empty"
 
